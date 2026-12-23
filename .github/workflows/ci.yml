@@ -1,3 +1,4 @@
+
 name: DosePal CI & Multi-Platform Build
 
 on:
@@ -16,18 +17,19 @@ concurrency:
 
 env:
   FLUTTER_VERSION: "3.44.6"
-  FLUTTER_CHANNEL: "stable"
+  FLUTTER_CHANNEL: stable
 
 jobs:
+
+  # 1. VERIFY PROJECT
   verify:
     name: Analyze & Test
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: ${{ env.FLUTTER_CHANNEL }}
@@ -36,45 +38,48 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Verify Drift generated code compiles cleanly
+      - name: Generate Drift code
         run: dart run build_runner build
 
-      - name: Run static analysis
+      - name: Static analysis
         run: flutter analyze --fatal-infos
 
-      - name: Run unit and widget tests
+      - name: Run tests
         run: flutter test --reporter expanded
 
+
+  # 2. CLOUD FUNCTIONS
   build_functions:
-    name: Build Cloud Functions (TypeScript)
+    name: Build Cloud Functions
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: functions
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install Functions dependencies and compile
+      - name: Install and compile
         run: |
           npm install --no-audit --no-fund
           npm run build
 
+
+  # 3. FLUTTER WEB
   build_web:
     name: Build Flutter Web
     needs: verify
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: ${{ env.FLUTTER_CHANNEL }}
@@ -83,175 +88,213 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Web release bundle
+      - name: Build Web
         env:
           WEB_RECAPTCHA_SITE_KEY: ${{ vars.WEB_RECAPTCHA_SITE_KEY }}
         run: |
           if [ -n "$WEB_RECAPTCHA_SITE_KEY" ]; then
-            flutter build web --release --dart-define=WEB_RECAPTCHA_SITE_KEY="$WEB_RECAPTCHA_SITE_KEY"
+            flutter build web --release \
+              --dart-define=WEB_RECAPTCHA_SITE_KEY="$WEB_RECAPTCHA_SITE_KEY"
           else
             flutter build web --release
           fi
+
+      - name: Package Web
+        run: |
           mkdir -p dist
-          cd build/web && zip -r ../../dist/DosePal-Web.zip . && cd ../..
+          cd build/web
+          zip -qr ../../dist/DosePal-Web.zip .
 
-      - name: Upload Web bundle to GitHub Release (bypasses Actions storage quota)
-        if: github.event_name != 'pull_request'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest-build
-          name: DosePal Latest CI Builds (APK, AAB, Web, iOS)
-          prerelease: true
-          make_latest: "false"
-          body: "Automated builds generated from GitHub Actions (`main`). Note: Android builds fall back to debug signing when keystore secrets are absent; iOS IPA is unsigned (`--no-codesign`)."
-          files: dist/DosePal-Web.zip
-
-      - name: Upload Web workflow artifact (optional)
-        continue-on-error: true
+      - name: Upload Web artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dosepal-web-release
+          name: dosepal-web
           path: dist/DosePal-Web.zip
           retention-days: 1
+          if-no-files-found: error
 
+
+  # 4. ANDROID APK AND AAB
   build_android:
     name: Build Android APK & AAB
     needs: verify
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Inject optional Android Firebase & signing secrets
+      - name: Inject Firebase and signing secrets
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_PROPERTIES_B64: ${{ secrets.ANDROID_KEY_PROPERTIES_BASE64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_B64" | base64 --decode > android/app/google-services.json
-            echo "Injected android/app/google-services.json."
+            echo "$GOOGLE_SERVICES_JSON_B64" |
+              base64 --decode > android/app/google-services.json
           fi
-          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEY_PROPERTIES_B64" ]; then
-            echo "$ANDROID_KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
-            echo "$ANDROID_KEY_PROPERTIES_B64" | base64 --decode > android/key.properties
-            echo "Injected Android release signing config."
+
+          if [ -n "$ANDROID_KEYSTORE_B64" ] &&
+             [ -n "$ANDROID_KEY_PROPERTIES_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" |
+              base64 --decode > android/app/upload-keystore.jks
+
+            echo "$ANDROID_KEY_PROPERTIES_B64" |
+              base64 --decode > android/key.properties
           else
-            echo "Signing secrets not set; Gradle will fall back to debug signing for CI artifacts."
+            echo "WARNING: Release signing secrets are missing."
           fi
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Android release APK
+      - name: Build release APK
         run: flutter build apk --release
 
-      - name: Build Android release App Bundle (AAB)
+      - name: Build release AAB
         run: flutter build appbundle --release
 
-      - name: Upload APK & AAB to GitHub Release (bypasses Actions storage quota)
-        if: github.event_name != 'pull_request'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest-build
-          name: DosePal Latest CI Builds (APK, AAB, Web, iOS)
-          prerelease: true
-          make_latest: "false"
-          files: |
-            build/app/outputs/flutter-apk/app-release.apk
-            build/app/outputs/bundle/release/app-release.aab
+      - name: Prepare Android downloads
+        run: |
+          mkdir -p dist
 
-      - name: Upload Android APK workflow artifact (optional)
-        continue-on-error: true
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            dist/DosePal-Android.apk
+
+          cp build/app/outputs/bundle/release/app-release.aab \
+            dist/DosePal-Android.aab
+
+          ls -lh dist/
+
+      - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dosepal-android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: dosepal-android
+          path: |
+            dist/DosePal-Android.apk
+            dist/DosePal-Android.aab
           retention-days: 1
+          if-no-files-found: error
 
-      - name: Upload Android AAB workflow artifact (optional)
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: dosepal-android-aab
-          path: build/app/outputs/bundle/release/app-release.aab
-          retention-days: 1
 
+  # 5. IOS BUILD
   build_ios:
-    name: Build iOS App / Unsigned IPA
+    name: Build iOS Unsigned IPA
     needs: verify
     runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Inject optional iOS GoogleService-Info.plist
+      - name: Inject Firebase configuration
         env:
           GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
         run: |
           if [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
-            echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 --decode > ios/Runner/GoogleService-Info.plist
-            echo "Injected ios/Runner/GoogleService-Info.plist."
+            echo "$GOOGLE_SERVICE_INFO_PLIST_B64" |
+              base64 --decode > ios/Runner/GoogleService-Info.plist
           fi
 
-      - name: Disable SwiftPM so all iOS plugins link cleanly via CocoaPods
+      - name: Configure iOS
         run: flutter config --no-enable-swift-package-manager
 
-      - name: Install dependencies and generate iOS Podfile
+      - name: Install dependencies
         run: flutter pub get
 
-      - name: Ensure CocoaPods targets iOS 15.0+ (required by Firebase)
+      - name: Configure iOS deployment target
         run: |
           if [ -f ios/Podfile ]; then
             sed -i '' "s/^# *platform :ios.*/platform :ios, '15.0'/" ios/Podfile
             sed -i '' "s/^platform :ios.*/platform :ios, '15.0'/" ios/Podfile
           fi
 
-      - name: Build iOS release (unsigned)
+      - name: Build iOS
         run: flutter build ios --release --no-codesign
 
-      - name: Package unsigned IPA artifact
+      - name: Package unsigned IPA
         run: |
           mkdir -p build/ios/ipa/Payload
-          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+
+          cp -R build/ios/iphoneos/Runner.app \
+            build/ios/ipa/Payload/Runner.app
+
           cd build/ios/ipa
-          zip -r DosePal-unsigned.ipa Payload
-          ls -lh DosePal-unsigned.ipa
+          zip -qr DosePal-unsigned.ipa Payload
 
-      - name: Upload unsigned IPA to GitHub Release (bypasses Actions storage quota)
-        if: github.event_name != 'pull_request'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest-build
-          name: DosePal Latest CI Builds (APK, AAB, Web, iOS)
-          prerelease: true
-          make_latest: "false"
-          files: build/ios/ipa/DosePal-unsigned.ipa
+      - name: Prepare iOS download
+        run: |
+          mkdir -p dist
+          cp build/ios/ipa/DosePal-unsigned.ipa \
+            dist/DosePal-iOS-unsigned.ipa
 
-      - name: Upload iOS workflow artifact (optional)
-        continue-on-error: true
+      - name: Upload iOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dosepal-ios-unsigned-ipa
-          path: build/ios/ipa/DosePal-unsigned.ipa
+          name: dosepal-ios
+          path: dist/DosePal-iOS-unsigned.ipa
           retention-days: 1
+          if-no-files-found: error
+
+
+  # 6. CENTRAL RELEASE PUBLISHER
+  publish_release:
+    name: Publish All DosePal Builds
+    needs:
+      - build_web
+      - build_android
+      - build_ios
+      - build_functions
+
+    if: github.event_name != 'pull_request'
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dosepal-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify release files
+        run: |
+          echo "Checking DosePal release files..."
+          ls -lh dist/
+
+          test -f dist/DosePal-Android.apk
+          test -f dist/DosePal-Android.aab
+          test -f dist/DosePal-Web.zip
+          test -f dist/DosePal-iOS-unsigned.ipa
+
+          echo "All platform builds are ready."
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ci-${{ github.run_number }}
+          name: DosePal Build #${{ github.run_number }}
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            dist/DosePal-Android.apk
+            dist/DosePal-Android.aab
+            dist/DosePal-Web.zip
+            dist/DosePal-iOS-unsigned.ipa
