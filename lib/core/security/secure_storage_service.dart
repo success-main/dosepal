@@ -20,6 +20,7 @@ class SecureStorageKeys {
   static const String localProfileId = 'dosepal.session.local_profile_id';
   static const String sessionMode = 'dosepal.session.mode';
   static const String lastLockedAtMs = 'dosepal.security.last_locked_at_ms';
+  static const String introSeen = 'dosepal.onboarding.intro_seen';
 }
 
 class FlutterSecureStorageService implements SecureStorageService {

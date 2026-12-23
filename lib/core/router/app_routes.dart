@@ -3,6 +3,8 @@ class AppRoutes {
   const AppRoutes._();
 
   static const String loading = '/loading';
+  static const String intro = '/welcome';
+  static const String introReplay = '/help-centre/tour';
   static const String signIn = '/auth/sign-in';
   static const String register = '/auth/register';
   static const String forgotPassword = '/auth/forgot-password';

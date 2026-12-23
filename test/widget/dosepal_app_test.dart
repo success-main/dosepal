@@ -58,6 +58,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // First-launch 3D Feature Tour carousel appears before sign-in.
+    expect(find.text('INTELLIGENT CARE'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('DOSEPAL VOICECALL™'), findsOneWidget);
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
+
     // Unconfigured sign-in honestly surfaces Firebase setup notice.
     expect(find.text('Sign in to DosePal'), findsOneWidget);
     expect(find.text('Cloud backend not yet connected'), findsOneWidget);

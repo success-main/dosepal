@@ -623,6 +623,22 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               value: _privacyMode,
               onChanged: (v) => setState(() => _privacyMode = v),
             ),
+            const SizedBox(height: DosePalSpacing.sm),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final sampleName = _nameController.text.trim().isEmpty
+                    ? 'there'
+                    : _nameController.text.trim().split(' ').first;
+                await ref.read(voiceAudioServiceProvider).playVoiceReminder(
+                      script: _privacyMode
+                          ? 'Hello $sampleName. This is your DosePal medication reminder. Please open DosePal to review your saved instructions.'
+                          : 'Hello $sampleName. This is your DosePal medication reminder. It is time for your scheduled medication.',
+                      speakingSpeed: _speakingSpeed,
+                    );
+              },
+              icon: const Icon(Icons.volume_up_rounded),
+              label: const Text('Preview Voice Sample'),
+            ),
           ],
         );
 

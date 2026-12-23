@@ -112,6 +112,35 @@ final syncEngineProvider = Provider<SyncEngine>((ref) {
 });
 
 // -----------------------------------------------------------------------------
+// Intro Tour State (first-launch 3D visual showcase)
+// -----------------------------------------------------------------------------
+
+class IntroSeenController extends Notifier<bool?> {
+  @override
+  bool? build() {
+    Future.microtask(_load);
+    return null;
+  }
+
+  Future<void> _load() async {
+    final raw = await ref
+        .read(secureStorageProvider)
+        .read(SecureStorageKeys.introSeen);
+    state = raw == 'true';
+  }
+
+  Future<void> markSeen() async {
+    await ref
+        .read(secureStorageProvider)
+        .write(SecureStorageKeys.introSeen, 'true');
+    state = true;
+  }
+}
+
+final introSeenProvider =
+    NotifierProvider<IntroSeenController, bool?>(IntroSeenController.new);
+
+// -----------------------------------------------------------------------------
 // Session State (Firebase Auth OR Honest Local Offline Profile)
 // -----------------------------------------------------------------------------
 

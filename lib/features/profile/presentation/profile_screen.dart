@@ -1,9 +1,11 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/config/env_config.dart';
+import '../../../core/database/app_database.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/router/app_routes.dart';
@@ -151,6 +153,90 @@ class ProfileScreen extends ConsumerWidget {
                         onPressed: () => context.push(AppRoutes.firebaseSetup),
                         child: const Text('Setup cloud'),
                       ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: DosePalSpacing.md),
+              DosePalCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Appearance', style: theme.textTheme.titleSmall?.copyWith(color: colors.textPrimary)),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(
+                            value: 'system',
+                            icon: Icon(Icons.brightness_auto_rounded, size: 16),
+                            label: Text('System'),
+                          ),
+                          ButtonSegment(
+                            value: 'light',
+                            icon: Icon(Icons.light_mode_rounded, size: 16),
+                            label: Text('Light'),
+                          ),
+                          ButtonSegment(
+                            value: 'dark',
+                            icon: Icon(Icons.dark_mode_rounded, size: 16),
+                            label: Text('Dark'),
+                          ),
+                        ],
+                        selected: {
+                          ref
+                                  .watch(activeSettingsProvider)
+                                  .asData
+                                  ?.value
+                                  ?.themeMode ??
+                              'system',
+                        },
+                        onSelectionChanged: (s) async {
+                          if (user == null) return;
+                          final cur = await ref
+                              .read(dosePalDaoProvider)
+                              .getSettings(user.uid);
+                          await ref
+                              .read(dosePalDaoProvider)
+                              .upsertSettingsAndEnqueue(
+                                UserSettingsCompanion(
+                                  uid: Value(user.uid),
+                                  themeMode: Value(s.first),
+                                  textScaleFactor:
+                                      Value(cur?.textScaleFactor ?? 1.0),
+                                  highContrast:
+                                      Value(cur?.highContrast ?? false),
+                                  reducedMotion:
+                                      Value(cur?.reducedMotion ?? false),
+                                  preferredReminderSound: Value(
+                                    cur?.preferredReminderSound ??
+                                        AppStrings.reminderSounds.first,
+                                  ),
+                                  voicePreference: Value(
+                                    cur?.voicePreference ??
+                                        AppStrings.voiceOptions.first,
+                                  ),
+                                  speakingSpeed:
+                                      Value(cur?.speakingSpeed ?? 1.0),
+                                  voiceVolume: Value(cur?.voiceVolume ?? 1.0),
+                                  voiceCallEnabled:
+                                      Value(cur?.voiceCallEnabled ?? true),
+                                  privacyMode: Value(cur?.privacyMode ?? true),
+                                  vibrationEnabled:
+                                      Value(cur?.vibrationEnabled ?? true),
+                                  quietHoursStart:
+                                      Value(cur?.quietHoursStart),
+                                  quietHoursEnd: Value(cur?.quietHoursEnd),
+                                  retryNotificationEnabled: Value(
+                                    cur?.retryNotificationEnabled ?? true,
+                                  ),
+                                  updatedAt: Value(DateTime.now().toUtc()),
+                                ),
+                                enqueueSync: user.isCloudAuthenticated,
+                              );
+                        },
+                      ),
+                    ),
                   ],
                 ),
               ),

@@ -13,6 +13,7 @@ import '../../../core/theme/dosepal_spacing.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../scheduling/domain/schedule_engine.dart';
 import '../../scheduling/domain/schedule_models.dart';
+import '../../voice_call/domain/reminder_state_machine.dart';
 
 /// DosePal Dashboard displaying all 11 core overview elements driven strictly
 /// by live Drift SQLite streams, connectivity, and sync state (no dummy data).
@@ -30,12 +31,26 @@ class DashboardScreen extends ConsumerWidget {
     final snapshotAsync = ref.watch(dashboardSnapshotProvider);
     final snapshot = snapshotAsync.asData?.value ?? DashboardSnapshot.empty;
     final configs = ref.watch(scheduleConfigsProvider).asData?.value ?? const [];
-    final nextOcc = configs.isEmpty
-        ? null
-        : ScheduleEngine.nextOccurrence(
-            configs,
-            fromUtc: DateTime.now().toUtc(),
-          );
+    final meds = ref.watch(medicationsProvider).asData?.value ?? const [];
+    final medMap = {for (final m in meds) m.id: m};
+    final unreadAlerts =
+        ref.watch(unreadNotificationsCountProvider).asData?.value ?? 0;
+    final nowUtc = DateTime.now().toUtc();
+    final upcomingOccurrences = <ScheduledOccurrence>[];
+    for (final c in configs) {
+      upcomingOccurrences.addAll(
+        ScheduleEngine.expandOccurrences(
+          c,
+          rangeStartUtc: nowUtc,
+          rangeEndUtc: nowUtc.add(const Duration(days: 7)),
+          maxResults: 4,
+        ),
+      );
+    }
+    upcomingOccurrences
+        .sort((a, b) => a.scheduledUtc.compareTo(b.scheduledUtc));
+    final nextOcc =
+        upcomingOccurrences.isEmpty ? null : upcomingOccurrences.first;
 
     final now = DateTime.now();
     final fullName = (profile?.fullName ?? user?.displayName ?? '').trim();
@@ -91,7 +106,17 @@ class DashboardScreen extends ConsumerWidget {
                         ? Icons.wifi_rounded
                         : Icons.wifi_off_rounded,
                   ),
-                  const SizedBox(width: DosePalSpacing.xs),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Notification centre',
+                    onPressed: () => context.push(AppRoutes.notifications),
+                    icon: Badge.count(
+                      isLabelVisible: unreadAlerts > 0,
+                      count: unreadAlerts,
+                      child: const Icon(Icons.notifications_outlined),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   InkWell(
                     borderRadius: BorderRadius.circular(999),
                     onTap: () => context.go(AppRoutes.profile),
@@ -277,8 +302,52 @@ class DashboardScreen extends ConsumerWidget {
                       flex: 5,
                       child: _RecentAndUpcomingColumn(
                         snapshot: snapshot,
+                        upcoming: upcomingOccurrences.take(4).toList(),
+                        medicationsById: medMap,
                         onViewSchedule: () => context.go(AppRoutes.schedule),
                         onViewReports: () => context.go(AppRoutes.reports),
+                        onQuickTaken: (occ) async {
+                          if (user == null) return;
+                          final dev = await ref
+                              .read(deviceIdentityServiceProvider)
+                              .getDeviceId();
+                          await ref.read(clinicalDaoProvider).logDoseManually(
+                                uid: user.uid,
+                                medicationId: occ.medicationId,
+                                status: DoseStatus.taken,
+                                scheduledForUtc: occ.scheduledUtc,
+                                deviceId: dev,
+                                enqueueSync: user.isCloudAuthenticated,
+                              );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  '${occ.medicationName} logged as Taken.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        onStartVoiceCall: (occ) async {
+                          if (user == null) return;
+                          final med = medMap[occ.medicationId];
+                          if (med == null) return;
+                          final rem = await ref
+                              .read(clinicalDaoProvider)
+                              .createOrLoadVoiceReminder(
+                                uid: user.uid,
+                                medication: med,
+                                scheduleId: occ.scheduleId,
+                                scheduledUtc: occ.scheduledUtc,
+                                timezoneId: occ.timezoneId,
+                                retryAllowed:
+                                    settings?.retryNotificationEnabled ?? true,
+                              );
+                          if (context.mounted) {
+                            context.push('${AppRoutes.voiceCall}/${rem.id}');
+                          }
+                        },
                       ),
                     ),
                   ],
@@ -288,8 +357,52 @@ class DashboardScreen extends ConsumerWidget {
                 const SizedBox(height: DosePalSpacing.md),
                 _RecentAndUpcomingColumn(
                   snapshot: snapshot,
+                  upcoming: upcomingOccurrences.take(4).toList(),
+                  medicationsById: medMap,
                   onViewSchedule: () => context.go(AppRoutes.schedule),
                   onViewReports: () => context.go(AppRoutes.reports),
+                  onQuickTaken: (occ) async {
+                    if (user == null) return;
+                    final dev = await ref
+                        .read(deviceIdentityServiceProvider)
+                        .getDeviceId();
+                    await ref.read(clinicalDaoProvider).logDoseManually(
+                          uid: user.uid,
+                          medicationId: occ.medicationId,
+                          status: DoseStatus.taken,
+                          scheduledForUtc: occ.scheduledUtc,
+                          deviceId: dev,
+                          enqueueSync: user.isCloudAuthenticated,
+                        );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '${occ.medicationName} logged as Taken.',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  onStartVoiceCall: (occ) async {
+                    if (user == null) return;
+                    final med = medMap[occ.medicationId];
+                    if (med == null) return;
+                    final rem = await ref
+                        .read(clinicalDaoProvider)
+                        .createOrLoadVoiceReminder(
+                          uid: user.uid,
+                          medication: med,
+                          scheduleId: occ.scheduleId,
+                          scheduledUtc: occ.scheduledUtc,
+                          timezoneId: occ.timezoneId,
+                          retryAllowed:
+                              settings?.retryNotificationEnabled ?? true,
+                        );
+                    if (context.mounted) {
+                      context.push('${AppRoutes.voiceCall}/${rem.id}');
+                    }
+                  },
                 ),
               ],
               const SizedBox(height: DosePalSpacing.xxl),
@@ -613,17 +726,26 @@ class _WeeklyActivityCard extends StatelessWidget {
 class _RecentAndUpcomingColumn extends StatelessWidget {
   const _RecentAndUpcomingColumn({
     required this.snapshot,
+    required this.upcoming,
+    required this.medicationsById,
     required this.onViewSchedule,
     required this.onViewReports,
+    required this.onQuickTaken,
+    required this.onStartVoiceCall,
   });
 
   final DashboardSnapshot snapshot;
+  final List<ScheduledOccurrence> upcoming;
+  final Map<String, dynamic> medicationsById;
   final VoidCallback onViewSchedule;
   final VoidCallback onViewReports;
+  final ValueChanged<ScheduledOccurrence> onQuickTaken;
+  final ValueChanged<ScheduledOccurrence> onStartVoiceCall;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.dpColors;
     return Column(
       children: [
         DosePalCard(
@@ -636,12 +758,68 @@ class _RecentAndUpcomingColumn extends StatelessWidget {
                 onAction: onViewSchedule,
               ),
               const SizedBox(height: DosePalSpacing.xs),
-              Text(
-                snapshot.upcomingSchedulesCount == 0
-                    ? 'No upcoming reminders yet. Once medications are added in Phase 2, due times appear here offline.'
-                    : '${snapshot.upcomingSchedulesCount} schedule(s) registered.',
-                style: theme.textTheme.bodyMedium,
-              ),
+              if (upcoming.isEmpty)
+                Text(
+                  'No upcoming reminders scheduled in the next 7 days. Add a medication to populate your offline timeline.',
+                  style: theme.textTheme.bodyMedium,
+                )
+              else
+                for (var i = 0; i < upcoming.length; i++) ...[
+                  if (i > 0) const Divider(),
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: colors.infoSoft,
+                        borderRadius: BorderRadius.circular(
+                          DosePalSpacing.radiusSm,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.alarm_rounded,
+                        size: 18,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    title: Text(
+                      upcoming[i].medicationName,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${DateFormat.MMMd().add_jm().format(upcoming[i].scheduledUtc.toLocal())} · ${upcoming[i].dosageSummary}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Open VoiceCall™',
+                          icon: Icon(
+                            Icons.ring_volume_outlined,
+                            size: 18,
+                            color: colors.accentCyan,
+                          ),
+                          onPressed: () => onStartVoiceCall(upcoming[i]),
+                        ),
+                        IconButton(
+                          tooltip: 'Log Taken',
+                          icon: Icon(
+                            Icons.check_circle_outline_rounded,
+                            size: 20,
+                            color: colors.success,
+                          ),
+                          onPressed: () => onQuickTaken(upcoming[i]),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
             ],
           ),
         ),
@@ -658,21 +836,42 @@ class _RecentAndUpcomingColumn extends StatelessWidget {
               const SizedBox(height: DosePalSpacing.xs),
               if (snapshot.recentLogs.isEmpty)
                 Text(
-                  'No dose logs recorded yet. Every confirmed dose will preserve its exact event timestamp.',
+                  'No dose logs recorded yet. Every confirmed dose preserves its exact event timestamp.',
                   style: theme.textTheme.bodyMedium,
                 )
               else
-                for (final log in snapshot.recentLogs)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(log.status),
-                    subtitle: Text(
-                      DateFormat.yMMMd()
-                          .add_jm()
-                          .format(log.eventTimestampUtc.toLocal()),
-                    ),
+                for (var i = 0; i < snapshot.recentLogs.length; i++) ...[
+                  if (i > 0) const Divider(),
+                  Builder(
+                    builder: (context) {
+                      final log = snapshot.recentLogs[i];
+                      final status = DoseStatus.fromStorageKey(log.status);
+                      final medName =
+                          medicationsById[log.medicationId]?.name as String? ??
+                              'Medication';
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(medName),
+                        subtitle: Text(
+                          DateFormat.yMMMd()
+                              .add_jm()
+                              .format(log.eventTimestampUtc.toLocal()),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        trailing: StatusBadge(
+                          label: status.label,
+                          color: status.countsAsTaken
+                              ? colors.success
+                              : colors.warningText,
+                          backgroundColor: status.countsAsTaken
+                              ? colors.successSoft
+                              : colors.warningSoft,
+                        ),
+                      );
+                    },
                   ),
+                ],
             ],
           ),
         ),

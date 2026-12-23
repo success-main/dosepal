@@ -408,6 +408,57 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
                                   ),
                                 ],
                               ),
+                              if (_playbackSource !=
+                                  VoicePlaybackSource.none) ...[
+                                const SizedBox(height: 10),
+                                AnimatedBuilder(
+                                  animation: _pulseCtrl,
+                                  builder: (context, _) {
+                                    final disabled =
+                                        MediaQuery.disableAnimationsOf(context);
+                                    const factors = [
+                                      0.35,
+                                      0.7,
+                                      1.0,
+                                      0.55,
+                                      0.9,
+                                      0.6,
+                                      0.4,
+                                    ];
+                                    return SizedBox(
+                                      height: 24,
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: List.generate(factors.length,
+                                            (i) {
+                                          final wave = disabled
+                                              ? 0.6
+                                              : (((_pulseCtrl.value + i * 0.18) %
+                                                      1.0)
+                                                  .clamp(0.2, 1.0));
+                                          return Container(
+                                            margin: const EdgeInsets.symmetric(
+                                              horizontal: 3,
+                                            ),
+                                            width: 4,
+                                            height: (6 +
+                                                    (18 * factors[i] * wave))
+                                                .clamp(5.0, 24.0),
+                                            decoration: BoxDecoration(
+                                              color: i.isEven
+                                                  ? DosePalColors.cyan
+                                                  : DosePalColors.electricBlue,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                          );
+                                        }),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
                               const SizedBox(height: 8),
                               Text(
                                 rem?.instructionsSnapshot ??

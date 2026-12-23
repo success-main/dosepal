@@ -11,6 +11,7 @@ import '../../../core/theme/dosepal_spacing.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../scheduling/domain/schedule_engine.dart';
 import '../../scheduling/domain/schedule_models.dart';
+import '../../voice_call/domain/voice_script_builder.dart';
 
 class MedicationFormScreen extends ConsumerStatefulWidget {
   const MedicationFormScreen({super.key, this.medicationId});
@@ -517,6 +518,106 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
                             onChanged: (v) =>
                                 setState(() => _voiceCallEnabled = v),
                           ),
+                          if (_voiceCallEnabled) ...[
+                            const SizedBox(height: DosePalSpacing.xs),
+                            Builder(
+                              builder: (context) {
+                                final profile = ref
+                                    .watch(activeProfileProvider)
+                                    .asData
+                                    ?.value;
+                                final settings = ref
+                                    .watch(activeSettingsProvider)
+                                    .asData
+                                    ?.value;
+                                final firstName = (profile?.fullName ?? '')
+                                    .trim()
+                                    .split(' ')
+                                    .first;
+                                final previewScript =
+                                    VoiceScriptBuilder.buildScript(
+                                  userFirstName: firstName,
+                                  medicationName: _nameCtrl.text.trim().isEmpty
+                                      ? 'your medication'
+                                      : _nameCtrl.text.trim(),
+                                  dosage: _dosageCtrl.text.trim(),
+                                  dosageUnit: _dosageUnit,
+                                  confirmedInstructions:
+                                      _instructionsCtrl.text.trim(),
+                                  privacyMode: settings?.privacyMode ?? true,
+                                );
+                                return Container(
+                                  width: double.infinity,
+                                  padding:
+                                      const EdgeInsets.all(DosePalSpacing.sm),
+                                  decoration: BoxDecoration(
+                                    color: colors.infoSoft,
+                                    borderRadius: BorderRadius.circular(
+                                      DosePalSpacing.radiusMd,
+                                    ),
+                                    border: Border.all(
+                                      color: theme.colorScheme.primary
+                                          .withValues(alpha: 0.25),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.graphic_eq_rounded,
+                                            size: 16,
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              (settings?.privacyMode ?? true)
+                                                  ? 'VoiceCall™ Preview (Privacy Mode ON)'
+                                                  : 'VoiceCall™ Spoken Script Preview',
+                                              style: theme
+                                                  .textTheme.labelMedium
+                                                  ?.copyWith(
+                                                color:
+                                                    theme.colorScheme.primary,
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Play preview',
+                                            icon: const Icon(
+                                              Icons.play_circle_outline_rounded,
+                                              size: 20,
+                                            ),
+                                            onPressed: () => ref
+                                                .read(voiceAudioServiceProvider)
+                                                .playVoiceReminder(
+                                                  script: previewScript,
+                                                  speakingSpeed:
+                                                      settings?.speakingSpeed ??
+                                                          1.0,
+                                                  volume:
+                                                      settings?.voiceVolume ??
+                                                          1.0,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                      Text(
+                                        previewScript,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                          color: colors.textPrimary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                         ],
                       ),
                     ),

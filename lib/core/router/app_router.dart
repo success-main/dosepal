@@ -17,7 +17,9 @@ import '../../features/medications/presentation/medication_form_screen.dart';
 import '../../features/medications/presentation/medications_screen.dart';
 import '../../features/modules/phase_screens.dart';
 import '../../features/notifications/presentation/notifications_centre_screen.dart';
+import '../../features/onboarding/presentation/intro_onboarding_screen.dart';
 import '../../features/onboarding/presentation/onboarding_screen.dart';
+import '../../features/onboarding/presentation/splash_screen.dart';
 import '../../features/profile/presentation/change_password_screen.dart';
 import '../../features/profile/presentation/edit_profile_screen.dart';
 import '../../features/profile/presentation/health_profile_screen.dart';
@@ -28,7 +30,6 @@ import '../../features/reports/presentation/reports_screen.dart';
 import '../../features/scheduling/presentation/schedule_calendar_screen.dart';
 import '../../features/voice_call/presentation/voice_call_screen.dart';
 import '../providers/app_providers.dart';
-import '../widgets/dosepal_logo.dart';
 import 'app_routes.dart';
 import 'app_shell_scaffold.dart';
 
@@ -40,6 +41,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   final refresh = _RouterRefreshNotifier();
   ref.onDispose(refresh.dispose);
 
+  ref.listen(introSeenProvider, (_, _) => refresh.trigger());
   ref.listen(sessionProvider, (_, _) => refresh.trigger());
   ref.listen(appLockStateProvider, (_, _) => refresh.trigger());
   ref.listen(activeProfileProvider, (_, _) => refresh.trigger());
@@ -48,18 +50,24 @@ final routerProvider = Provider<GoRouter>((ref) {
     initialLocation: AppRoutes.loading,
     refreshListenable: refresh,
     redirect: (context, state) {
+      final introSeen = ref.read(introSeenProvider);
       final session = ref.read(sessionProvider);
       final lock = ref.read(appLockStateProvider);
       final profileAsync = ref.read(activeProfileProvider);
       final loc = state.matchedLocation;
 
-      if (loc == AppRoutes.firebaseSetup) return null;
+      if (loc == AppRoutes.firebaseSetup || loc == AppRoutes.introReplay) {
+        return null;
+      }
 
-      if (!session.isInitialized || !lock.isInitialized) {
+      if (introSeen == null || !session.isInitialized || !lock.isInitialized) {
         return loc == AppRoutes.loading ? null : AppRoutes.loading;
       }
 
       if (!session.isSignedIn) {
+        if (!introSeen) {
+          return loc == AppRoutes.intro ? null : AppRoutes.intro;
+        }
         final onAuthRoute = loc == AppRoutes.signIn ||
             loc == AppRoutes.register ||
             loc == AppRoutes.forgotPassword;
@@ -102,7 +110,15 @@ final routerProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(
         path: AppRoutes.loading,
-        builder: (_, _) => const _SplashLoadingScreen(),
+        builder: (_, _) => const DosePalSplashScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.intro,
+        builder: (_, _) => const IntroOnboardingScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.introReplay,
+        builder: (_, _) => const IntroOnboardingScreen(replayMode: true),
       ),
       GoRoute(
         path: AppRoutes.signIn,
@@ -227,27 +243,3 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
-
-class _SplashLoadingScreen extends StatelessWidget {
-  const _SplashLoadingScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DosePalLogo(size: 64, showWordmark: false),
-            SizedBox(height: 18),
-            SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(strokeWidth: 2.6),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

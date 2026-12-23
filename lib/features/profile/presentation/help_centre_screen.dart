@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/localization/app_strings.dart';
 import '../../../core/providers/app_providers.dart';
+import '../../../core/router/app_routes.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
@@ -63,6 +65,47 @@ class HelpCentreScreen extends ConsumerWidget {
                           title: 'iOS & Web platform limits',
                           body:
                               'iOS reminders use local notifications (never CallKit/PushKit). On Web, notifications and audio playback depend on browser permissions and user interaction.',
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: DosePalSpacing.md),
+                  DosePalCard(
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: colors.infoSoft,
+                            borderRadius: BorderRadius.circular(
+                              DosePalSpacing.radiusMd,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.slideshow_rounded,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                        const SizedBox(width: DosePalSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '3D Feature Tour',
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              Text(
+                                'Revisit the DosePal VoiceCall™, offline-first, and security walkthrough.',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        FilledButton.tonal(
+                          onPressed: () => context.push(AppRoutes.introReplay),
+                          child: const Text('Replay'),
                         ),
                       ],
                     ),
