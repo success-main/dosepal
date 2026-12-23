@@ -1,0 +1,633 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+
+import '../../../core/database/daos/dosepal_dao.dart';
+import '../../../core/localization/app_strings.dart';
+import '../../../core/providers/app_providers.dart';
+import '../../../core/router/app_routes.dart';
+import '../../../core/sync/sync_engine.dart';
+import '../../../core/theme/dosepal_colors.dart';
+import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/widgets/dosepal_ui_kit.dart';
+import '../../scheduling/domain/schedule_engine.dart';
+import '../../scheduling/domain/schedule_models.dart';
+
+/// DosePal Dashboard displaying all 11 core overview elements driven strictly
+/// by live Drift SQLite streams, connectivity, and sync state (no dummy data).
+class DashboardScreen extends ConsumerWidget {
+  const DashboardScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(sessionProvider).user;
+    final profile = ref.watch(activeProfileProvider).asData?.value;
+    final settings = ref.watch(activeSettingsProvider).asData?.value;
+    final isOnline = ref.watch(isOnlineProvider).asData?.value ?? true;
+    final syncStatus = ref.watch(syncStatusProvider);
+    final pendingSync = ref.watch(pendingSyncCountProvider).asData?.value ?? 0;
+    final snapshotAsync = ref.watch(dashboardSnapshotProvider);
+    final snapshot = snapshotAsync.asData?.value ?? DashboardSnapshot.empty;
+    final configs = ref.watch(scheduleConfigsProvider).asData?.value ?? const [];
+    final nextOcc = configs.isEmpty
+        ? null
+        : ScheduleEngine.nextOccurrence(
+            configs,
+            fromUtc: DateTime.now().toUtc(),
+          );
+
+    final now = DateTime.now();
+    final fullName = (profile?.fullName ?? user?.displayName ?? '').trim();
+    final firstName = fullName.isEmpty ? 'there' : fullName.split(' ').first;
+    final initials = fullName.isEmpty
+        ? 'DP'
+        : fullName
+            .split(RegExp(r'\s+'))
+            .where((s) => s.isNotEmpty)
+            .take(2)
+            .map((s) => s[0].toUpperCase())
+            .join();
+
+    final colors = context.dpColors;
+    final theme = Theme.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(DosePalSpacing.md),
+      child: Center(
+        child: ConstrainedBox(
+          constraints:
+              const BoxConstraints(maxWidth: DosePalSpacing.maxContentWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 1. Greeting, profile avatar & 2. Current date + connectivity
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${AppStrings.greetingForHour(now.hour)}, $firstName',
+                          style: theme.textTheme.headlineMedium,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${DateFormat.yMMMMEEEEd().format(now)} · ${profile?.timezone ?? 'UTC'}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: DosePalSpacing.xs),
+                  StatusBadge(
+                    label: isOnline ? 'Online' : 'Offline',
+                    color: isOnline ? colors.success : colors.warningText,
+                    backgroundColor:
+                        isOnline ? colors.successSoft : colors.warningSoft,
+                    icon: isOnline
+                        ? Icons.wifi_rounded
+                        : Icons.wifi_off_rounded,
+                  ),
+                  const SizedBox(width: DosePalSpacing.xs),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => context.go(AppRoutes.profile),
+                    child: CircleAvatar(
+                      radius: 22,
+                      backgroundColor: theme.colorScheme.primaryContainer,
+                      child: Text(
+                        initials,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: DosePalSpacing.sm),
+
+              // Honest sync / local-only banner when relevant
+              if (user?.isLocalOnly == true) ...[
+                InfoNoticeBanner(
+                  icon: Icons.offline_pin_outlined,
+                  title: 'Local Offline Mode · Sync not active',
+                  message:
+                      'Records stay privately on this device. Connect Firebase when you are ready for multi-device sync, backup, and VoiceCall™ cloud audio.',
+                  toneColor: colors.warningText,
+                  backgroundColor: colors.warningSoft,
+                  actionLabel: 'Firebase setup guide',
+                  onAction: () => context.push(AppRoutes.firebaseSetup),
+                ),
+                const SizedBox(height: DosePalSpacing.md),
+              ] else if (pendingSync > 0 || syncStatus.phase == SyncPhase.offline) ...[
+                InfoNoticeBanner(
+                  icon: Icons.sync_outlined,
+                  title: '$pendingSync change(s) queued offline',
+                  message: syncStatus.lastSyncedAt == null
+                      ? 'Changes will synchronize automatically when online.'
+                      : 'Last synced ${DateFormat.jm().format(syncStatus.lastSyncedAt!.toLocal())}.',
+                  toneColor: colors.accentCyan,
+                  backgroundColor: colors.infoSoft,
+                ),
+                const SizedBox(height: DosePalSpacing.md),
+              ],
+
+              // 3. Today's progress & 4. Next scheduled medication (prominent)
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 7,
+                      child: _NextMedicationHeroCard(
+                        snapshot: snapshot,
+                        nextOccurrence: nextOcc,
+                        onOpenAddMedication: () =>
+                            context.push(AppRoutes.addMedication),
+                        onOpenSchedule: () => context.go(AppRoutes.schedule),
+                      ),
+                    ),
+                    const SizedBox(width: DosePalSpacing.md),
+                    Expanded(
+                      flex: 5,
+                      child: _TodayProgressCard(
+                        snapshot: snapshot,
+                        isLoading: snapshotAsync.isLoading,
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                _NextMedicationHeroCard(
+                  snapshot: snapshot,
+                  nextOccurrence: nextOcc,
+                  onOpenAddMedication: () =>
+                      context.push(AppRoutes.addMedication),
+                  onOpenSchedule: () => context.go(AppRoutes.schedule),
+                ),
+                const SizedBox(height: DosePalSpacing.md),
+                _TodayProgressCard(
+                  snapshot: snapshot,
+                  isLoading: snapshotAsync.isLoading,
+                ),
+              ],
+
+              const SizedBox(height: DosePalSpacing.md),
+
+              // 6. Quick-add, 7. VoiceCall status, 8. Adherence, 9. Inventory
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cols = constraints.maxWidth >= 900
+                      ? 4
+                      : (constraints.maxWidth >= 520 ? 2 : 1);
+                  final gap = DosePalSpacing.sm;
+                  final tileWidth =
+                      (constraints.maxWidth - (gap * (cols - 1))) / cols;
+
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      SizedBox(
+                        width: tileWidth,
+                        child: _QuickStatCard(
+                          icon: Icons.add_circle_outline_rounded,
+                          iconColor: theme.colorScheme.primary,
+                          title: 'Quick Add',
+                          value: '${snapshot.activeMedicationsCount}',
+                          subtitle: 'Active medication(s)',
+                          onTap: () => context.go(AppRoutes.medications),
+                        ),
+                      ),
+                      SizedBox(
+                        width: tileWidth,
+                        child: _QuickStatCard(
+                          icon: Icons.ring_volume_outlined,
+                          iconColor: colors.accentCyan,
+                          title: 'VoiceCall™',
+                          value: (settings?.voiceCallEnabled ?? true)
+                              ? 'Enabled'
+                              : 'Paused',
+                          subtitle: (settings?.privacyMode ?? true)
+                              ? 'Privacy mode ON'
+                              : 'Names visible',
+                          onTap: () => context.push(AppRoutes.voiceCallSettings),
+                        ),
+                      ),
+                      SizedBox(
+                        width: tileWidth,
+                        child: _QuickStatCard(
+                          icon: Icons.trending_up_rounded,
+                          iconColor: colors.success,
+                          title: '7-Day Adherence',
+                          value: snapshot.weeklyAdherencePercent == null
+                              ? '—'
+                              : '${snapshot.weeklyAdherencePercent!.round()}%',
+                          subtitle: snapshot.weeklyAdherencePercent == null
+                              ? 'Starts when logged'
+                              : 'Taken / logged doses',
+                          onTap: () => context.go(AppRoutes.reports),
+                        ),
+                      ),
+                      SizedBox(
+                        width: tileWidth,
+                        child: _QuickStatCard(
+                          icon: Icons.inventory_2_outlined,
+                          iconColor: snapshot.lowStockCount > 0
+                              ? colors.warningText
+                              : colors.textSecondary,
+                          title: 'Inventory Alerts',
+                          value: '${snapshot.lowStockCount}',
+                          subtitle: snapshot.lowStockCount > 0
+                              ? 'Refill soon'
+                              : 'No low-stock items',
+                          onTap: () => context.push(AppRoutes.inventory),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+
+              const SizedBox(height: DosePalSpacing.lg),
+
+              // 11. Weekly activity chart & 5/10. Upcoming + recent history
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 7,
+                      child: _WeeklyActivityCard(snapshot: snapshot),
+                    ),
+                    const SizedBox(width: DosePalSpacing.md),
+                    Expanded(
+                      flex: 5,
+                      child: _RecentAndUpcomingColumn(
+                        snapshot: snapshot,
+                        onViewSchedule: () => context.go(AppRoutes.schedule),
+                        onViewReports: () => context.go(AppRoutes.reports),
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                _WeeklyActivityCard(snapshot: snapshot),
+                const SizedBox(height: DosePalSpacing.md),
+                _RecentAndUpcomingColumn(
+                  snapshot: snapshot,
+                  onViewSchedule: () => context.go(AppRoutes.schedule),
+                  onViewReports: () => context.go(AppRoutes.reports),
+                ),
+              ],
+              const SizedBox(height: DosePalSpacing.xxl),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NextMedicationHeroCard extends StatelessWidget {
+  const _NextMedicationHeroCard({
+    required this.snapshot,
+    required this.nextOccurrence,
+    required this.onOpenAddMedication,
+    required this.onOpenSchedule,
+  });
+
+  final DashboardSnapshot snapshot;
+  final ScheduledOccurrence? nextOccurrence;
+  final VoidCallback onOpenAddMedication;
+  final VoidCallback onOpenSchedule;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasNext = nextOccurrence != null;
+    return Container(
+      padding: const EdgeInsets.all(DosePalSpacing.lg),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(DosePalSpacing.radiusXl),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            DosePalColors.midnightNavy,
+            Color(0xFF0E2C59),
+          ],
+        ),
+        border: Border.all(
+          color: DosePalColors.cyan.withValues(alpha: 0.25),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              StatusBadge(
+                label: 'NEXT REMINDER',
+                color: DosePalColors.cyan,
+                backgroundColor: DosePalColors.cyan.withValues(alpha: 0.14),
+                icon: Icons.schedule_rounded,
+              ),
+              const Spacer(),
+              const Icon(
+                Icons.ring_volume_outlined,
+                color: DosePalColors.cyan,
+                size: 20,
+              ),
+            ],
+          ),
+          const SizedBox(height: DosePalSpacing.md),
+          Text(
+            hasNext
+                ? '${nextOccurrence!.medicationName} · ${nextOccurrence!.dosageSummary}'
+                : 'No reminders scheduled yet',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              color: DosePalColors.white,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            hasNext
+                ? 'Next due ${DateFormat.MMMd().add_jm().format(nextOccurrence!.scheduledUtc.toLocal())} (${nextOccurrence!.timezoneId})'
+                : 'Add your medications and confirmed instructions to build your offline-first reminder timeline.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: DosePalColors.darkTextSecondary,
+            ),
+          ),
+          const SizedBox(height: DosePalSpacing.lg),
+          Wrap(
+            spacing: DosePalSpacing.sm,
+            runSpacing: DosePalSpacing.xs,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: DosePalColors.electricBlue,
+                  foregroundColor: DosePalColors.white,
+                ),
+                onPressed: onOpenAddMedication,
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('Add Medication'),
+              ),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: DosePalColors.white,
+                  side: BorderSide(
+                    color: DosePalColors.white.withValues(alpha: 0.35),
+                  ),
+                ),
+                onPressed: onOpenSchedule,
+                child: const Text('View Schedule'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TodayProgressCard extends StatelessWidget {
+  const _TodayProgressCard({
+    required this.snapshot,
+    required this.isLoading,
+  });
+
+  final DashboardSnapshot snapshot;
+  final bool isLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.dpColors;
+    final total = snapshot.takenTodayCount + snapshot.missedTodayCount;
+    final fraction = total == 0 ? 0.0 : snapshot.takenTodayCount / total;
+
+    return DosePalCard(
+      padding: const EdgeInsets.all(DosePalSpacing.lg),
+      child: isLoading
+          ? const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonBox(width: 140, height: 18),
+                SizedBox(height: 16),
+                SkeletonBox(height: 54),
+              ],
+            )
+          : Row(
+              children: [
+                SizedBox(
+                  width: 84,
+                  height: 84,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CircularProgressIndicator(
+                        value: total == 0 ? 0.0 : fraction,
+                        strokeWidth: 8,
+                        backgroundColor: colors.border,
+                        valueColor:
+                            AlwaysStoppedAnimation<Color>(colors.success),
+                        strokeCap: StrokeCap.round,
+                      ),
+                      Center(
+                        child: Text(
+                          total == 0 ? '0%' : '${(fraction * 100).round()}%',
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: DosePalSpacing.lg),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Today's Progress",
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${snapshot.takenTodayCount} taken · ${snapshot.missedTodayCount} missed / not taken',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Answering a VoiceCall™ never counts as a taken dose.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _QuickStatCard extends StatelessWidget {
+  const _QuickStatCard({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.value,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String value;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return DosePalCard(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: iconColor, size: 22),
+          const SizedBox(height: DosePalSpacing.sm),
+          Text(title, style: theme.textTheme.bodySmall),
+          const SizedBox(height: 2),
+          Text(value, style: theme.textTheme.headlineSmall),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WeeklyActivityCard extends StatelessWidget {
+  const _WeeklyActivityCard({required this.snapshot});
+
+  final DashboardSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final now = DateTime.now();
+    final buckets = snapshot.weeklyBuckets.isNotEmpty
+        ? snapshot.weeklyBuckets
+        : List.generate(
+            7,
+            (i) => DailyActivityBucket(
+              date: now.subtract(Duration(days: 6 - i)),
+              takenCount: 0,
+              missedCount: 0,
+            ),
+          );
+
+    return DosePalCard(
+      padding: const EdgeInsets.all(DosePalSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Weekly Medication Activity', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            'Live 7-day dose history from your local DosePal database.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: DosePalSpacing.lg),
+          WeeklyActivityChart(
+            labels: buckets.map((b) => DateFormat.E().format(b.date)).toList(),
+            takenCounts: buckets.map((b) => b.takenCount).toList(),
+            missedCounts: buckets.map((b) => b.missedCount).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecentAndUpcomingColumn extends StatelessWidget {
+  const _RecentAndUpcomingColumn({
+    required this.snapshot,
+    required this.onViewSchedule,
+    required this.onViewReports,
+  });
+
+  final DashboardSnapshot snapshot;
+  final VoidCallback onViewSchedule;
+  final VoidCallback onViewReports;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        DosePalCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeader(
+                title: 'Upcoming Reminders',
+                actionLabel: 'Schedule',
+                onAction: onViewSchedule,
+              ),
+              const SizedBox(height: DosePalSpacing.xs),
+              Text(
+                snapshot.upcomingSchedulesCount == 0
+                    ? 'No upcoming reminders yet. Once medications are added in Phase 2, due times appear here offline.'
+                    : '${snapshot.upcomingSchedulesCount} schedule(s) registered.',
+                style: theme.textTheme.bodyMedium,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: DosePalSpacing.md),
+        DosePalCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeader(
+                title: 'Recent Dose History',
+                actionLabel: 'Reports',
+                onAction: onViewReports,
+              ),
+              const SizedBox(height: DosePalSpacing.xs),
+              if (snapshot.recentLogs.isEmpty)
+                Text(
+                  'No dose logs recorded yet. Every confirmed dose will preserve its exact event timestamp.',
+                  style: theme.textTheme.bodyMedium,
+                )
+              else
+                for (final log in snapshot.recentLogs)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(log.status),
+                    subtitle: Text(
+                      DateFormat.yMMMd()
+                          .add_jm()
+                          .format(log.eventTimestampUtc.toLocal()),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

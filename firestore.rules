@@ -1,0 +1,165 @@
+rules_version = '2';
+
+// DosePal Cloud Firestore Security Rules
+// Designed around least-privilege ownership, explicit caregiver scoping,
+// immutable audit logs, and strict field validation.
+// Aligns with NDPA and healthcare data-minimization principles.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Checks an approved, non-revoked caregiver grant for the signed-in caller.
+    // The document ID in caregiverAccess is deterministically keyed by caregiver UID
+    // once accepted by the medication owner.
+    function hasCaregiverPermission(ownerUid, scope) {
+      let grantPath = /databases/$(database)/documents/users/$(ownerUid)/caregiverAccess/$(request.auth.uid);
+      return isSignedIn()
+        && exists(grantPath)
+        && get(grantPath).data.status == 'approved'
+        && get(grantPath).data.revokedAt == null
+        && (scope in get(grantPath).data.permissions);
+    }
+
+    function isValidTimestampOrNull(field) {
+      return field == null || field is timestamp;
+    }
+
+    function isNonEmptyString(value, maxLen) {
+      return value is string && value.size() > 0 && value.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // Default deny for everything outside /users/{uid}
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'profile_summary');
+      allow create: if isOwner(uid)
+        && isNonEmptyString(request.resource.data.fullName, 120)
+        && request.resource.data.uid == uid;
+      allow update: if isOwner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && isNonEmptyString(request.resource.data.fullName, 120)
+        && isOptionalString(request.resource.data, 'preferredLanguage', 16)
+        && isOptionalString(request.resource.data, 'timezone', 64);
+      allow delete: if isOwner(uid);
+
+      // Medications: owner full access; approved caregivers with scope read-only
+      // (or write only when explicitly granted 'manage_medications').
+      match /medications/{medicationId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_medications');
+        allow create, update: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          && isNonEmptyString(request.resource.data.name, 160)
+          && isNonEmptyString(request.resource.data.dosage, 40)
+          && request.resource.data.instructions is string
+          && request.resource.data.instructions.size() <= 1000;
+        allow delete: if isOwner(uid);
+      }
+
+      // Reminder schedules
+      match /schedules/{scheduleId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_schedules');
+        allow create, update: if isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications');
+        allow delete: if isOwner(uid);
+      }
+
+      // DosePal VoiceCall reminder cycle state (max 2 attempts enforced here too)
+      match /voiceReminders/{reminderId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_missed_alerts');
+        allow create, update: if isOwner(uid)
+          && (!('attemptNumber' in request.resource.data)
+              || (request.resource.data.attemptNumber is int
+                  && request.resource.data.attemptNumber >= 1
+                  && request.resource.data.attemptNumber <= 2));
+        allow delete: if isOwner(uid);
+      }
+
+      // Dose history logs
+      match /doseLogs/{logId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_adherence');
+        allow create, update: if isOwner(uid)
+          && request.resource.data.status in [
+            'taken',
+            'notTaken',
+            'skipped',
+            'missedReminder',
+            'pendingConfirmation',
+            'recordedManually'
+          ]
+          && request.resource.data.eventTimestamp is timestamp;
+        allow delete: if isOwner(uid);
+      }
+
+      // Optional health conditions (strictly owner-only unless explicitly granted)
+      match /healthConditions/{conditionId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create, update: if isOwner(uid)
+          && isNonEmptyString(request.resource.data.name, 120);
+        allow delete: if isOwner(uid);
+      }
+
+      // Optional allergies (strictly owner-only unless explicitly granted)
+      match /allergies/{allergyId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create, update: if isOwner(uid)
+          && isNonEmptyString(request.resource.data.substance, 120);
+        allow delete: if isOwner(uid);
+      }
+
+      // Optional user-entered health vitals (blood pressure, glucose, weight)
+      match /vitalRecords/{vitalId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create, update: if isOwner(uid)
+          && request.resource.data.type in ['blood_pressure', 'blood_glucose', 'weight']
+          && request.resource.data.primaryValue is number;
+        allow delete: if isOwner(uid);
+      }
+
+      // Inventory records
+      match /inventory/{itemId} {
+        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_inventory');
+        allow create, update: if isOwner(uid)
+          && request.resource.data.currentQuantity is number
+          && request.resource.data.currentQuantity >= 0;
+        allow delete: if isOwner(uid);
+      }
+
+      // Notification & accessibility preferences (owner only)
+      match /notificationPreferences/{settingsId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Caregiver grants: ONLY the medication owner can approve, modify scopes, or revoke.
+      // The invited caregiver can read their own grant document.
+      match /caregiverAccess/{caregiverUid} {
+        allow read: if isOwner(uid) || (isSignedIn() && request.auth.uid == caregiverUid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.status in ['pending', 'approved', 'revoked', 'declined']
+          && request.resource.data.permissions is list
+          && isValidTimestampOrNull(request.resource.data.revokedAt);
+        allow delete: if isOwner(uid);
+      }
+
+      // Audit logs: append-only from owner, never editable or deletable by client.
+      match /auditLogs/{logId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && isNonEmptyString(request.resource.data.action, 80)
+          && request.resource.data.timestamp is timestamp;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

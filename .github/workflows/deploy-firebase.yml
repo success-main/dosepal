@@ -1,0 +1,78 @@
+name: Deploy Firebase & Web (dosepal-d7821)
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_rules:
+        description: "Deploy Firestore rules, indexes, and Storage rules"
+        type: boolean
+        default: true
+      deploy_hosting:
+        description: "Build and deploy Flutter Web to Firebase Hosting"
+        type: boolean
+        default: true
+
+jobs:
+  deploy:
+    name: Deploy to dosepal-d7821
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Setup Flutter
+        if: inputs.deploy_hosting
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.6"
+          channel: "stable"
+          cache: true
+
+      - name: Build Flutter Web
+        if: inputs.deploy_hosting
+        env:
+          WEB_RECAPTCHA_SITE_KEY: ${{ vars.WEB_RECAPTCHA_SITE_KEY }}
+        run: |
+          flutter pub get
+          if [ -n "$WEB_RECAPTCHA_SITE_KEY" ]; then
+            flutter build web --release --dart-define=WEB_RECAPTCHA_SITE_KEY="$WEB_RECAPTCHA_SITE_KEY"
+          else
+            flutter build web --release
+          fi
+
+      - name: Deploy Firebase rules and indexes
+        if: inputs.deploy_rules
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DOSEPAL_D7821 }}
+        run: |
+          if [ -z "$FIREBASE_SA_JSON" ]; then
+            echo "::error::Set FIREBASE_SERVICE_ACCOUNT_DOSEPAL_D7821 in GitHub Secrets before deploying."
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SA_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          firebase deploy --project dosepal-d7821 --only firestore:rules,firestore:indexes,storage --non-interactive
+          rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
+
+      - name: Deploy Flutter Web to Firebase Hosting
+        if: inputs.deploy_hosting
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DOSEPAL_D7821 }}
+        run: |
+          if [ -z "$FIREBASE_SA_JSON" ]; then
+            echo "::error::Set FIREBASE_SERVICE_ACCOUNT_DOSEPAL_D7821 in GitHub Secrets before deploying."
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SA_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          firebase deploy --project dosepal-d7821 --only hosting --non-interactive
+          rm -f "$GOOGLE_APPLICATION_CREDENTIALS"

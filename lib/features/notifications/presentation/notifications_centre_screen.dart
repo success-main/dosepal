@@ -1,0 +1,142 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+
+import '../../../core/providers/app_providers.dart';
+import '../../../core/theme/dosepal_colors.dart';
+import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/widgets/dosepal_ui_kit.dart';
+
+class NotificationsCentreScreen extends ConsumerStatefulWidget {
+  const NotificationsCentreScreen({super.key});
+
+  @override
+  ConsumerState<NotificationsCentreScreen> createState() =>
+      _NotificationsCentreScreenState();
+}
+
+class _NotificationsCentreScreenState
+    extends ConsumerState<NotificationsCentreScreen> {
+  String? _permissionNote;
+
+  Future<void> _requestPermissions() async {
+    final report =
+        await ref.read(reminderNotificationServiceProvider).requestPermissions();
+    if (!mounted) return;
+    setState(() => _permissionNote = report.note);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = ref.watch(sessionProvider).user;
+    final items = ref.watch(appNotificationsProvider).asData?.value ?? const [];
+    final caps = ref.watch(platformCapabilitiesProvider);
+    final colors = context.dpColors;
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Notification Centre'),
+        actions: [
+          if (items.any((i) => !i.isRead) && user != null)
+            TextButton(
+              onPressed: () => ref
+                  .read(clinicalDaoProvider)
+                  .markAllNotificationsRead(user.uid),
+              child: const Text('Mark all read'),
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(DosePalSpacing.md),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 740),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DosePalCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Permission & Channel Status (${caps.platformDisplayName})',
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _permissionNote ?? caps.reminderDeliveryCaveat,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: DosePalSpacing.sm),
+                        FilledButton.tonalIcon(
+                          onPressed: _requestPermissions,
+                          icon: const Icon(Icons.notifications_active_outlined),
+                          label: const Text('Check / Request Permissions'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: DosePalSpacing.md),
+                  if (items.isEmpty)
+                    const DosePalCard(
+                      child: EmptyStateView(
+                        icon: Icons.notifications_none_rounded,
+                        title: 'No alerts yet',
+                        message:
+                            'Schedule changes, VoiceCall™ retries, missed reminders, and low-stock warnings appear here privately.',
+                      ),
+                    )
+                  else
+                    DosePalCard(
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < items.length; i++) ...[
+                            if (i > 0) const Divider(),
+                            ListTile(
+                              leading: Icon(
+                                items[i].isRead
+                                    ? Icons.notifications_outlined
+                                    : Icons.notifications_active_rounded,
+                                color: items[i].isRead
+                                    ? colors.textMuted
+                                    : theme.colorScheme.primary,
+                              ),
+                              title: Text(
+                                items[i].title,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: items[i].isRead
+                                      ? FontWeight.w500
+                                      : FontWeight.w700,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '${items[i].body}\n${DateFormat.yMMMd().add_jm().format(items[i].createdAtUtc.toLocal())}',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                              isThreeLine: true,
+                              onTap: user == null
+                                  ? null
+                                  : () => ref
+                                      .read(clinicalDaoProvider)
+                                      .markNotificationRead(
+                                        user.uid,
+                                        items[i].id,
+                                      ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
