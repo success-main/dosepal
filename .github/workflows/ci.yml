@@ -157,7 +157,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Android release APK
-        run: flutter build apk --release --verbose
+        run: flutter build apk --release
 
       - name: Build Android release App Bundle (AAB)
         run: flutter build appbundle --release

@@ -18,7 +18,7 @@ if (hasReleaseKeystore) {
 
 android {
     namespace = "com.dosepal.dosepal"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
