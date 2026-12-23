@@ -191,9 +191,11 @@ class _MedicationsScreenState extends ConsumerState<MedicationsScreen> {
               medsAsync.when(
                 loading: () => const Column(
                   children: [
-                    SkeletonBox(height: 96),
+                    ShimmerMedicationCard(),
                     SizedBox(height: 12),
-                    SkeletonBox(height: 96),
+                    ShimmerMedicationCard(),
+                    SizedBox(height: 12),
+                    ShimmerMedicationCard(),
                   ],
                 ),
                 error: (e, _) => InfoNoticeBanner(

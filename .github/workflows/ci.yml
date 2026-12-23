@@ -7,6 +7,9 @@ on:
     branches: [main, develop]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -89,13 +92,27 @@ jobs:
           else
             flutter build web --release
           fi
+          mkdir -p dist
+          cd build/web && zip -r ../../dist/DosePal-Web.zip . && cd ../..
 
-      - name: Upload Web artifact
+      - name: Upload Web bundle to GitHub Release (bypasses Actions storage quota)
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: DosePal Latest CI Builds (APK, AAB, Web, iOS)
+          prerelease: true
+          make_latest: "false"
+          body: "Automated builds generated from GitHub Actions (`main`). Note: Android builds fall back to debug signing when keystore secrets are absent; iOS IPA is unsigned (`--no-codesign`)."
+          files: dist/DosePal-Web.zip
+
+      - name: Upload Web workflow artifact (optional)
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: dosepal-web-release
-          path: build/web
-          retention-days: 14
+          path: dist/DosePal-Web.zip
+          retention-days: 1
 
   build_android:
     name: Build Android APK & AAB
@@ -140,24 +157,38 @@ jobs:
         run: flutter pub get
 
       - name: Build Android release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --verbose
 
       - name: Build Android release App Bundle (AAB)
         run: flutter build appbundle --release
 
-      - name: Upload Android APK artifact
+      - name: Upload APK & AAB to GitHub Release (bypasses Actions storage quota)
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: DosePal Latest CI Builds (APK, AAB, Web, iOS)
+          prerelease: true
+          make_latest: "false"
+          files: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
+
+      - name: Upload Android APK workflow artifact (optional)
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: dosepal-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 14
+          retention-days: 1
 
-      - name: Upload Android AAB artifact
+      - name: Upload Android AAB workflow artifact (optional)
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: dosepal-android-aab
           path: build/app/outputs/bundle/release/app-release.aab
-          retention-days: 14
+          retention-days: 1
 
   build_ios:
     name: Build iOS App / Unsigned IPA
@@ -204,9 +235,20 @@ jobs:
           zip -r DosePal-unsigned.ipa Payload
           ls -lh DosePal-unsigned.ipa
 
-      - name: Upload iOS unsigned IPA artifact
+      - name: Upload unsigned IPA to GitHub Release (bypasses Actions storage quota)
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: DosePal Latest CI Builds (APK, AAB, Web, iOS)
+          prerelease: true
+          make_latest: "false"
+          files: build/ios/ipa/DosePal-unsigned.ipa
+
+      - name: Upload iOS workflow artifact (optional)
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: dosepal-ios-unsigned-ipa
           path: build/ios/ipa/DosePal-unsigned.ipa
-          retention-days: 14
+          retention-days: 1

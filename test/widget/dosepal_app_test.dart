@@ -69,22 +69,30 @@ void main() {
 
     // Step 1: Welcome & privacy notice
     expect(find.text('Welcome to DosePal'), findsOneWidget);
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
     // Step 2: Profile & locale (enter real name)
     expect(find.text('Your profile & locale'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first, 'Success Ade');
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
     // Step 3: Reminder sound & VoiceCall
     expect(find.text('Reminder sound & VoiceCall™'), findsOneWidget);
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
     // Step 4: Accessibility
     expect(find.text('Display & accessibility'), findsOneWidget);
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 

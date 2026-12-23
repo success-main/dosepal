@@ -229,20 +229,42 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
 
     return Scaffold(
       backgroundColor: DosePalColors.midnightNavy,
-      body: SafeArea(
-        child: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                DosePalColors.midnightNavy,
-                Color(0xFF0D2345),
-                DosePalColors.deepBackground,
-              ],
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            'assets/images/dosepal_voicecall_bg.jpg',
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    DosePalColors.midnightNavy,
+                    Color(0xFF0D2345),
+                    DosePalColors.deepBackground,
+                  ],
+                ),
+              ),
             ),
           ),
-          padding: const EdgeInsets.all(DosePalSpacing.xl),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x88071426),
+                  Color(0xAA071426),
+                  Color(0xCC071426),
+                ],
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(DosePalSpacing.xl),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
@@ -481,6 +503,8 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
             ),
           ),
         ),
+        ),
+        ],
       ),
     );
   }

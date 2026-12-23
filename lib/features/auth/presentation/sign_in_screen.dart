@@ -130,8 +130,49 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (!wide) ...[
-              const Center(child: DosePalLogo(size: 48, showWordmark: true)),
-              const SizedBox(height: DosePalSpacing.xl),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(DosePalSpacing.radiusLg),
+                child: SizedBox(
+                  height: 118,
+                  width: double.infinity,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.asset(
+                        'assets/images/dosepal_hero_3d.jpg',
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const ColoredBox(
+                          color: DosePalColors.midnightNavy,
+                        ),
+                      ),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: [
+                              Color(0xD9071426),
+                              Color(0x66071426),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.all(DosePalSpacing.md),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: DosePalLogo(
+                            size: 44,
+                            showWordmark: true,
+                            lightForeground: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: DosePalSpacing.lg),
             ],
             Text('Sign in to DosePal', style: theme.textTheme.headlineMedium),
             const SizedBox(height: 6),
@@ -329,78 +370,91 @@ class _AuthHeroPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            DosePalColors.midnightNavy,
-            Color(0xFF0E2547),
-            DosePalColors.deepBackground,
-          ],
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset(
+          'assets/images/dosepal_hero_3d.jpg',
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) =>
+              const ColoredBox(color: DosePalColors.midnightNavy),
         ),
-      ),
-      padding: const EdgeInsets.all(DosePalSpacing.xxxl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          const DosePalLogo(
-            size: 46,
-            showWordmark: true,
-            lightForeground: true,
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0xCC071426),
+                Color(0xB80A1E3A),
+                Color(0xE8071426),
+              ],
+            ),
           ),
-          Column(
+        ),
+        Padding(
+          padding: const EdgeInsets.all(DosePalSpacing.xxxl),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              StatusBadge(
-                label: 'OFFLINE-FIRST DIGITAL HEALTH',
-                color: DosePalColors.cyan,
-                backgroundColor: DosePalColors.cyan.withValues(alpha: 0.14),
-                icon: Icons.verified_user_outlined,
+              const DosePalLogo(
+                size: 46,
+                showWordmark: true,
+                lightForeground: true,
               ),
-              const SizedBox(height: DosePalSpacing.lg),
-              Text(
-                'Never miss what\nmatters most.',
-                style: theme.textTheme.displaySmall?.copyWith(
-                  color: DosePalColors.white,
-                  fontSize: 38,
-                  height: 1.15,
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  StatusBadge(
+                    label: 'OFFLINE-FIRST DIGITAL HEALTH',
+                    color: DosePalColors.cyan,
+                    backgroundColor: DosePalColors.cyan.withValues(alpha: 0.16),
+                    icon: Icons.verified_user_outlined,
+                  ),
+                  const SizedBox(height: DosePalSpacing.lg),
+                  Text(
+                    'Never miss what\nmatters most.',
+                    style: theme.textTheme.displaySmall?.copyWith(
+                      color: DosePalColors.white,
+                      fontSize: 38,
+                      height: 1.15,
+                    ),
+                  ),
+                  const SizedBox(height: DosePalSpacing.md),
+                  Text(
+                    'Structured medication management paired with DosePal VoiceCall™ spoken reminders — built to stay dependable even when connectivity drops.',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: DosePalColors.darkTextPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: DosePalSpacing.xl),
+                  const _HeroFeature(
+                    icon: Icons.ring_volume_outlined,
+                    text: 'Personalised simulated incoming-call medication reminders',
+                  ),
+                  const SizedBox(height: DosePalSpacing.sm),
+                  const _HeroFeature(
+                    icon: Icons.offline_bolt_outlined,
+                    text: 'Local SQLite storage with idempotent cloud sync',
+                  ),
+                  const SizedBox(height: DosePalSpacing.sm),
+                  const _HeroFeature(
+                    icon: Icons.shield_outlined,
+                    text: 'Private by default with granular caregiver permissions',
+                  ),
+                ],
               ),
-              const SizedBox(height: DosePalSpacing.md),
               Text(
-                'Structured medication management paired with DosePal VoiceCall™ spoken reminders — built to stay dependable even when connectivity drops.',
-                style: theme.textTheme.bodyLarge?.copyWith(
+                'DosePal is a medication tracking and reminder tool, not a diagnostic service.',
+                style: theme.textTheme.bodySmall?.copyWith(
                   color: DosePalColors.darkTextSecondary,
                 ),
               ),
-              const SizedBox(height: DosePalSpacing.xl),
-              const _HeroFeature(
-                icon: Icons.ring_volume_outlined,
-                text: 'Personalised simulated incoming-call medication reminders',
-              ),
-              const SizedBox(height: DosePalSpacing.sm),
-              const _HeroFeature(
-                icon: Icons.offline_bolt_outlined,
-                text: 'Local SQLite storage with idempotent cloud sync',
-              ),
-              const SizedBox(height: DosePalSpacing.sm),
-              const _HeroFeature(
-                icon: Icons.shield_outlined,
-                text: 'Private by default with granular caregiver permissions',
-              ),
             ],
           ),
-          Text(
-            'DosePal is a medication tracking and reminder tool, not a diagnostic service.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: DosePalColors.darkTextMuted,
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

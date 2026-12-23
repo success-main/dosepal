@@ -138,44 +138,51 @@ class DashboardScreen extends ConsumerWidget {
               ],
 
               // 3. Today's progress & 4. Next scheduled medication (prominent)
-              if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 7,
-                      child: _NextMedicationHeroCard(
-                        snapshot: snapshot,
-                        nextOccurrence: nextOcc,
-                        onOpenAddMedication: () =>
-                            context.push(AppRoutes.addMedication),
-                        onOpenSchedule: () => context.go(AppRoutes.schedule),
+              FadeSlideIn(
+                delay: const Duration(milliseconds: 60),
+                child: wide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 7,
+                            child: _NextMedicationHeroCard(
+                              snapshot: snapshot,
+                              nextOccurrence: nextOcc,
+                              onOpenAddMedication: () =>
+                                  context.push(AppRoutes.addMedication),
+                              onOpenSchedule: () =>
+                                  context.go(AppRoutes.schedule),
+                            ),
+                          ),
+                          const SizedBox(width: DosePalSpacing.md),
+                          Expanded(
+                            flex: 5,
+                            child: _TodayProgressCard(
+                              snapshot: snapshot,
+                              isLoading: snapshotAsync.isLoading,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          _NextMedicationHeroCard(
+                            snapshot: snapshot,
+                            nextOccurrence: nextOcc,
+                            onOpenAddMedication: () =>
+                                context.push(AppRoutes.addMedication),
+                            onOpenSchedule: () =>
+                                context.go(AppRoutes.schedule),
+                          ),
+                          const SizedBox(height: DosePalSpacing.md),
+                          _TodayProgressCard(
+                            snapshot: snapshot,
+                            isLoading: snapshotAsync.isLoading,
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(width: DosePalSpacing.md),
-                    Expanded(
-                      flex: 5,
-                      child: _TodayProgressCard(
-                        snapshot: snapshot,
-                        isLoading: snapshotAsync.isLoading,
-                      ),
-                    ),
-                  ],
-                )
-              else ...[
-                _NextMedicationHeroCard(
-                  snapshot: snapshot,
-                  nextOccurrence: nextOcc,
-                  onOpenAddMedication: () =>
-                      context.push(AppRoutes.addMedication),
-                  onOpenSchedule: () => context.go(AppRoutes.schedule),
-                ),
-                const SizedBox(height: DosePalSpacing.md),
-                _TodayProgressCard(
-                  snapshot: snapshot,
-                  isLoading: snapshotAsync.isLoading,
-                ),
-              ],
+              ),
 
               const SizedBox(height: DosePalSpacing.md),
 
@@ -312,83 +319,125 @@ class _NextMedicationHeroCard extends StatelessWidget {
     final theme = Theme.of(context);
     final hasNext = nextOccurrence != null;
     return Container(
-      padding: const EdgeInsets.all(DosePalSpacing.lg),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(DosePalSpacing.radiusXl),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            DosePalColors.midnightNavy,
-            Color(0xFF0E2C59),
-          ],
-        ),
         border: Border.all(
-          color: DosePalColors.cyan.withValues(alpha: 0.25),
+          color: DosePalColors.cyan.withValues(alpha: 0.28),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: DosePalColors.midnightNavy.withValues(alpha: 0.22),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
         children: [
-          Row(
-            children: [
-              StatusBadge(
-                label: 'NEXT REMINDER',
-                color: DosePalColors.cyan,
-                backgroundColor: DosePalColors.cyan.withValues(alpha: 0.14),
-                icon: Icons.schedule_rounded,
-              ),
-              const Spacer(),
-              const Icon(
-                Icons.ring_volume_outlined,
-                color: DosePalColors.cyan,
-                size: 20,
-              ),
-            ],
-          ),
-          const SizedBox(height: DosePalSpacing.md),
-          Text(
-            hasNext
-                ? '${nextOccurrence!.medicationName} · ${nextOccurrence!.dosageSummary}'
-                : 'No reminders scheduled yet',
-            style: theme.textTheme.headlineSmall?.copyWith(
-              color: DosePalColors.white,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            hasNext
-                ? 'Next due ${DateFormat.MMMd().add_jm().format(nextOccurrence!.scheduledUtc.toLocal())} (${nextOccurrence!.timezoneId})'
-                : 'Add your medications and confirmed instructions to build your offline-first reminder timeline.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: DosePalColors.darkTextSecondary,
-            ),
-          ),
-          const SizedBox(height: DosePalSpacing.lg),
-          Wrap(
-            spacing: DosePalSpacing.sm,
-            runSpacing: DosePalSpacing.xs,
-            children: [
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: DosePalColors.electricBlue,
-                  foregroundColor: DosePalColors.white,
-                ),
-                onPressed: onOpenAddMedication,
-                icon: const Icon(Icons.add_rounded, size: 20),
-                label: const Text('Add Medication'),
-              ),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: DosePalColors.white,
-                  side: BorderSide(
-                    color: DosePalColors.white.withValues(alpha: 0.35),
+          Positioned.fill(
+            child: Image.asset(
+              'assets/images/dosepal_dashboard_banner.jpg',
+              fit: BoxFit.cover,
+              alignment: Alignment.centerRight,
+              errorBuilder: (_, _, _) => const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      DosePalColors.midnightNavy,
+                      Color(0xFF0E2C59),
+                    ],
                   ),
                 ),
-                onPressed: onOpenSchedule,
-                child: const Text('View Schedule'),
               ),
-            ],
+            ),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    Color(0xEC071426),
+                    Color(0xB8071426),
+                    Color(0x33071426),
+                  ],
+                  stops: [0.0, 0.58, 1.0],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(DosePalSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    StatusBadge(
+                      label: 'NEXT REMINDER',
+                      color: DosePalColors.cyan,
+                      backgroundColor:
+                          DosePalColors.cyan.withValues(alpha: 0.16),
+                      icon: Icons.schedule_rounded,
+                    ),
+                    const Spacer(),
+                    const Icon(
+                      Icons.ring_volume_outlined,
+                      color: DosePalColors.cyan,
+                      size: 20,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: DosePalSpacing.md),
+                Text(
+                  hasNext
+                      ? '${nextOccurrence!.medicationName} · ${nextOccurrence!.dosageSummary}'
+                      : 'No reminders scheduled yet',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    color: DosePalColors.white,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  hasNext
+                      ? 'Next due ${DateFormat.MMMd().add_jm().format(nextOccurrence!.scheduledUtc.toLocal())} (${nextOccurrence!.timezoneId})'
+                      : 'Add your medications and confirmed instructions to build your offline-first reminder timeline.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: DosePalColors.darkTextPrimary,
+                  ),
+                ),
+                const SizedBox(height: DosePalSpacing.lg),
+                Wrap(
+                  spacing: DosePalSpacing.sm,
+                  runSpacing: DosePalSpacing.xs,
+                  children: [
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: DosePalColors.electricBlue,
+                        foregroundColor: DosePalColors.white,
+                      ),
+                      onPressed: onOpenAddMedication,
+                      icon: const Icon(Icons.add_rounded, size: 20),
+                      label: const Text('Add Medication'),
+                    ),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DosePalColors.white,
+                        side: BorderSide(
+                          color: DosePalColors.white.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      onPressed: onOpenSchedule,
+                      child: const Text('View Schedule'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),

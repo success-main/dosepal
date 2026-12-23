@@ -30,8 +30,8 @@ android {
 
     defaultConfig {
         applicationId = "com.dosepal.dosepal"
-        // Minimum SDK 23 required for Firebase Auth, App Check, and local_auth.
-        minSdk = 23
+        // Minimum SDK 24 required by modern Firebase Android BoM & local_auth.
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -71,7 +71,7 @@ kotlin {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 flutter {

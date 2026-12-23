@@ -384,7 +384,44 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const DosePalLogo(size: 50, showWordmark: true),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(DosePalSpacing.radiusLg),
+              child: SizedBox(
+                height: 140,
+                width: double.infinity,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.asset(
+                      'assets/images/dosepal_hero_3d.jpg',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) =>
+                          const ColoredBox(color: DosePalColors.midnightNavy),
+                    ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [Color(0xD9071426), Color(0x55071426)],
+                        ),
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.all(DosePalSpacing.lg),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: DosePalLogo(
+                          size: 48,
+                          showWordmark: true,
+                          lightForeground: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: DosePalSpacing.lg),
             Text(
               'Welcome to DosePal',

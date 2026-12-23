@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../theme/dosepal_colors.dart';
 
-/// Custom geometric DosePal mark combining a medical shield-capsule silhouette
-/// with an electric-blue/cyan VoiceCall pulse ring.
+/// Official DosePal 3D glass emblem with automatic vector fallback for tests
+/// or constrained environments where image assets aren't bundled.
 class DosePalLogo extends StatelessWidget {
   const DosePalLogo({
     super.key,
@@ -26,22 +26,38 @@ class DosePalLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.28),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            DosePalColors.midnightNavy,
-            DosePalColors.electricBlue,
-          ],
-        ),
+        borderRadius: BorderRadius.circular(size * 0.26),
+        boxShadow: [
+          BoxShadow(
+            color: DosePalColors.electricBlue.withValues(alpha: 0.28),
+            blurRadius: size * 0.32,
+            offset: Offset(0, size * 0.08),
+          ),
+        ],
         border: Border.all(
-          color: DosePalColors.cyan.withValues(alpha: 0.45),
-          width: 1.2,
+          color: DosePalColors.cyan.withValues(alpha: 0.38),
+          width: 1.0,
         ),
       ),
-      child: CustomPaint(
-        painter: _DosePalGlyphPainter(),
+      clipBehavior: Clip.antiAlias,
+      child: Image.asset(
+        'assets/images/dosepal_app_icon.png',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                DosePalColors.midnightNavy,
+                DosePalColors.electricBlue,
+              ],
+            ),
+          ),
+          child: CustomPaint(painter: _DosePalGlyphPainter()),
+        ),
       ),
     );
 
@@ -89,12 +105,9 @@ class _DosePalGlyphPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-
     final crossPaint = Paint()
       ..color = DosePalColors.white
       ..style = PaintingStyle.fill;
-
-    // Clean capsule-plus medical glyph
     final strokeW = w * 0.16;
     final armLen = w * 0.46;
     final r = Radius.circular(strokeW * 0.5);
@@ -121,30 +134,17 @@ class _DosePalGlyphPainter extends CustomPainter {
       ),
       crossPaint,
     );
-
-    // Subtle VoiceCall™ acoustic arc
     final wavePaint = Paint()
       ..color = DosePalColors.cyan
       ..style = PaintingStyle.stroke
       ..strokeWidth = w * 0.065
       ..strokeCap = StrokeCap.round;
-
-    final arcRect1 = Rect.fromCircle(
-      center: Offset(w * 0.44, h * 0.5),
-      radius: w * 0.28,
-    );
-    canvas.drawArc(arcRect1, -0.75, 1.5, false, wavePaint);
-
-    final arcRect2 = Rect.fromCircle(
-      center: Offset(w * 0.44, h * 0.5),
-      radius: w * 0.37,
-    );
     canvas.drawArc(
-      arcRect2,
-      -0.55,
-      1.1,
+      Rect.fromCircle(center: Offset(w * 0.44, h * 0.5), radius: w * 0.28),
+      -0.75,
+      1.5,
       false,
-      wavePaint..color = DosePalColors.cyan.withValues(alpha: 0.72),
+      wavePaint,
     );
   }
 

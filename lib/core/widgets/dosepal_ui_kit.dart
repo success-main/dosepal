@@ -200,7 +200,7 @@ class EmptyStateView extends StatelessWidget {
   }
 }
 
-/// Lightweight pulsing skeleton loader respecting reduced-motion preference.
+/// Smooth left-to-right gradient shimmer skeleton respecting reduced motion.
 class SkeletonBox extends StatefulWidget {
   const SkeletonBox({
     super.key,
@@ -226,8 +226,8 @@ class _SkeletonBoxState extends State<SkeletonBox>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    )..repeat(reverse: true);
+      duration: const Duration(milliseconds: 1350),
+    )..repeat();
   }
 
   @override
@@ -242,9 +242,9 @@ class _SkeletonBoxState extends State<SkeletonBox>
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final baseColor = isDark
         ? DosePalColors.darkSurfaceElevated
-        : const Color(0xFFE5ECF5);
+        : const Color(0xFFE3EBF6);
     final highlightColor =
-        isDark ? const Color(0xFF1F3152) : const Color(0xFFF0F4FA);
+        isDark ? const Color(0xFF23385C) : const Color(0xFFF6F9FD);
 
     if (disableAnimations) {
       return Container(
@@ -260,15 +260,106 @@ class _SkeletonBoxState extends State<SkeletonBox>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
+        final slide = (_controller.value * 2.4) - 1.2;
         return Container(
           width: widget.width,
           height: widget.height,
           decoration: BoxDecoration(
-            color: Color.lerp(baseColor, highlightColor, _controller.value),
             borderRadius: BorderRadius.circular(widget.radius),
+            gradient: LinearGradient(
+              begin: Alignment(slide - 0.8, 0),
+              end: Alignment(slide + 0.8, 0),
+              colors: [baseColor, highlightColor, baseColor],
+              stops: const [0.1, 0.5, 0.9],
+            ),
           ),
         );
       },
+    );
+  }
+}
+
+/// Composed shimmer loader card matching medication & schedule row geometry.
+class ShimmerMedicationCard extends StatelessWidget {
+  const ShimmerMedicationCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const DosePalCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SkeletonBox(
+            width: 46,
+            height: 46,
+            radius: DosePalSpacing.radiusMd,
+          ),
+          SizedBox(width: DosePalSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonBox(width: 170, height: 16),
+                SizedBox(height: 8),
+                SkeletonBox(width: 120, height: 12),
+                SizedBox(height: 10),
+                Row(
+                  children: [
+                    SkeletonBox(width: 66, height: 22, radius: 999),
+                    SizedBox(width: 8),
+                    SkeletonBox(width: 84, height: 22, radius: 999),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Subtle staggered entrance transition honoring accessibility reduced motion.
+class FadeSlideIn extends StatefulWidget {
+  const FadeSlideIn({
+    super.key,
+    required this.child,
+    this.delay = Duration.zero,
+    this.duration = const Duration(milliseconds: 380),
+  });
+
+  final Widget child;
+  final Duration delay;
+  final Duration duration;
+
+  @override
+  State<FadeSlideIn> createState() => _FadeSlideInState();
+}
+
+class _FadeSlideInState extends State<FadeSlideIn> {
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(widget.delay, () {
+      if (mounted) setState(() => _visible = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
+    return AnimatedOpacity(
+      opacity: _visible ? 1.0 : 0.0,
+      duration: widget.duration,
+      curve: Curves.easeOutCubic,
+      child: AnimatedSlide(
+        offset: _visible ? Offset.zero : const Offset(0, 0.04),
+        duration: widget.duration,
+        curve: Curves.easeOutCubic,
+        child: widget.child,
+      ),
     );
   }
 }
