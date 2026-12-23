@@ -214,6 +214,9 @@ jobs:
             echo "Injected ios/Runner/GoogleService-Info.plist."
           fi
 
+      - name: Disable SwiftPM so all iOS plugins link cleanly via CocoaPods
+        run: flutter config --no-enable-swift-package-manager
+
       - name: Install dependencies and generate iOS Podfile
         run: flutter pub get
 
