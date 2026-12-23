@@ -66,11 +66,11 @@ flutter build appbundle --release
 - `ANDROID_KEY_PROPERTIES_BASE64` (Secret): Base64-encoded `android/key.properties` with `storeFile=upload-keystore.jks`, `storePassword=...`, `keyAlias=...`, `keyPassword=...`.
 - `FIREBASE_SERVICE_ACCOUNT_DOSEPAL_D7821` (Secret): Service account JSON used strictly by `deploy-firebase.yml`.
 
-CI artifacts produced by `.github/workflows/ci.yml`:
-- `dosepal-web-release` (`build/web`)
-- `dosepal-android-apk` (`app-release.apk`)
-- `dosepal-android-aab` (`app-release.aab`)
-- `dosepal-ios-unsigned-ipa` (`DosePal-unsigned.ipa`, packaged from `Runner.app`; App Store/TestFlight distribution requires Apple signing credentials)
+CI downloads published directly to GitHub Releases (`ci-<run_number>`, marked **Latest**, bypassing Actions artifact storage quota):
+- `DosePal-Android.apk`
+- `DosePal-Android.aab`
+- `DosePal-Web.zip` (`build/web`)
+- `DosePal-iOS-unsigned.ipa` (packaged from `Runner.app`; App Store/TestFlight distribution requires Apple signing credentials)
 
 ## Flutter Web SQLite Note
 
