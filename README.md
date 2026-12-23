@@ -62,7 +62,15 @@ flutter build appbundle --release
 - `WEB_RECAPTCHA_SITE_KEY` (Variable): Public reCAPTCHA v3 site key for Web App Check.
 - `GOOGLE_SERVICES_JSON_BASE64` (Secret): Base64-encoded `android/app/google-services.json`.
 - `GOOGLE_SERVICE_INFO_PLIST_BASE64` (Secret): Base64-encoded `ios/Runner/GoogleService-Info.plist`.
+- `ANDROID_KEYSTORE_BASE64` (Secret): Base64-encoded `android/app/upload-keystore.jks` for signed Play Store APK/AAB builds (falls back to debug signing when omitted).
+- `ANDROID_KEY_PROPERTIES_BASE64` (Secret): Base64-encoded `android/key.properties` with `storeFile=upload-keystore.jks`, `storePassword=...`, `keyAlias=...`, `keyPassword=...`.
 - `FIREBASE_SERVICE_ACCOUNT_DOSEPAL_D7821` (Secret): Service account JSON used strictly by `deploy-firebase.yml`.
+
+CI artifacts produced by `.github/workflows/ci.yml`:
+- `dosepal-web-release` (`build/web`)
+- `dosepal-android-apk` (`app-release.apk`)
+- `dosepal-android-aab` (`app-release.aab`)
+- `dosepal-ios-unsigned-ipa` (`DosePal-unsigned.ipa`, packaged from `Runner.app`; App Store/TestFlight distribution requires Apple signing credentials)
 
 ## Flutter Web SQLite Note
 
