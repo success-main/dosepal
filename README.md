@@ -25,7 +25,7 @@
 - `ios/` — `Info.plist` (`NSFaceIDUsageDescription`, `remote-notification`; zero CallKit/PushKit misuse).
 - `web/` — `index.html`, `manifest.json`, `firebase-messaging-sw.js` (privacy-safe Web FCM service worker).
 - `firebase.json`, `.firebaserc`, `firestore.rules`, `storage.rules`, `firestore.indexes.json` — Firebase project & least-privilege security rules.
-- `.github/workflows/ci.yml` & `.github/workflows/deploy-firebase.yml` — GitHub Actions CI/CD (analyze, test, Web build, Android APK + AAB, iOS unsigned verify, manual Firebase deploy).
+- `.github/workflows/build-and-release.yml` & `.github/workflows/deploy-firebase.yml` — GitHub Actions CI/CD (analyze, test, Cloud Functions, Web zip, Android APK + AAB, iOS unsigned IPA, manual Firebase deploy).
 - `test/` — Unit and widget tests covering validators, logger redaction, PIN lock/lockout, Drift DB/export/purge, DST-safe scheduling, VoiceCall state machine/retry policy, VoiceScriptBuilder, InventoryCalculator, ReportExporter, and end-to-end onboarding-to-dashboard UI flow.
 
 ## Firebase Configuration Status (`dosepal-d7821`)
@@ -66,7 +66,7 @@ flutter build appbundle --release
 - `ANDROID_KEY_PROPERTIES_BASE64` (Secret): Base64-encoded `android/key.properties` with `storeFile=upload-keystore.jks`, `storePassword=...`, `keyAlias=...`, `keyPassword=...`.
 - `FIREBASE_SERVICE_ACCOUNT_DOSEPAL_D7821` (Secret): Service account JSON used strictly by `deploy-firebase.yml`.
 
-CI downloads published directly to GitHub Releases (`ci-<run_number>`, marked **Latest**, bypassing Actions artifact storage quota):
+CI downloads published directly to GitHub Releases (`build-<run_number>`, marked **Latest**, bypassing Actions artifact storage quota):
 - `DosePal-Android.apk`
 - `DosePal-Android.aab`
 - `DosePal-Web.zip` (`build/web`)

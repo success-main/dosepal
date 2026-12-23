@@ -1,4 +1,4 @@
-name: DosePal CI & Multi-Platform Build
+name: DosePal Build & Release
 
 on:
   push:
@@ -11,16 +11,14 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: dosepal-build-release-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   FLUTTER_VERSION: "3.44.6"
   FLUTTER_CHANNEL: stable
-  RELEASE_TAG: ci-${{ github.run_number }}
 
 jobs:
-  # 1. VERIFY PROJECT
   verify:
     name: Analyze & Test
     runs-on: ubuntu-latest
@@ -45,7 +43,6 @@ jobs:
       - name: Run tests
         run: flutter test --reporter expanded
 
-  # 2. CLOUD FUNCTIONS
   build_functions:
     name: Build Cloud Functions
     runs-on: ubuntu-latest
@@ -59,43 +56,48 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install and compile
+      - name: Install and compile TypeScript
         run: |
           npm install --no-audit --no-fund
           npm run build
 
-  # 3. CREATE RELEASE ONCE (avoids parallel tag races & Actions artifact quota)
   prepare_release:
     name: Prepare GitHub Release
     needs: verify
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create versioned release
+      - name: Compute release tag
+        id: meta
+        run: echo "tag=build-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
-          NOTES="Automated DosePal builds for run #${{ github.run_number }} from commit \`${COMMIT_SHA}\` (\`${{ github.ref_name }}\`).
+          NOTES="Automated DosePal multi-platform build #${{ github.run_number }} from commit \`${COMMIT_SHA}\` (\`${{ github.ref_name }}\`).
 
           ### Downloads (expand **Assets** below)
           - \`DosePal-Android.apk\` — Android release APK
           - \`DosePal-Android.aab\` — Android App Bundle (Google Play)
           - \`DosePal-Web.zip\` — Flutter Web release bundle
-          - \`DosePal-iOS-unsigned.ipa\` — iOS unsigned IPA (\`--no-codesign\`; App Store/TestFlight requires Apple signing credentials)"
+          - \`DosePal-iOS-unsigned.ipa\` — iOS unsigned IPA (\`--no-codesign\`; App Store / TestFlight requires Apple signing credentials)"
 
-          if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" \
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
               --repo "$REPO" \
               --title "DosePal Build #${{ github.run_number }}" \
               --notes "$NOTES" \
-              --prerelease=false \
               --latest
           else
-            gh release create "$RELEASE_TAG" \
+            gh release create "$TAG" \
               --repo "$REPO" \
               --target "$COMMIT_SHA" \
               --title "DosePal Build #${{ github.run_number }}" \
@@ -103,7 +105,6 @@ jobs:
               --latest
           fi
 
-  # 4. FLUTTER WEB
   build_web:
     name: Build Flutter Web
     needs: [verify, prepare_release]
@@ -121,7 +122,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Web
+      - name: Build Web release
         env:
           WEB_RECAPTCHA_SITE_KEY: ${{ vars.WEB_RECAPTCHA_SITE_KEY }}
         run: |
@@ -132,29 +133,27 @@ jobs:
             flutter build web --release --no-wasm-dry-run
           fi
 
-      - name: Package Web
+      - name: Package Web zip
         run: |
           mkdir -p dist
           (cd build/web && zip -qr ../../dist/DosePal-Web.zip .)
           ls -lh dist/DosePal-Web.zip
 
-      - name: Upload DosePal-Web.zip to GitHub Release
+      - name: Upload DosePal-Web.zip to Release
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare_release.outputs.tag }}
         run: |
           for attempt in 1 2 3; do
-            if gh release upload "$RELEASE_TAG" dist/DosePal-Web.zip --repo "$REPO" --clobber; then
-              echo "Uploaded DosePal-Web.zip successfully."
+            if gh release upload "$TAG" dist/DosePal-Web.zip --repo "$REPO" --clobber; then
               exit 0
             fi
-            echo "Upload attempt $attempt failed; retrying in 5s..."
             sleep 5
           done
           exit 1
 
-  # 5. ANDROID APK AND AAB
   build_android:
     name: Build Android APK & AAB
     needs: [verify, prepare_release]
@@ -174,25 +173,20 @@ jobs:
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Inject Firebase and signing secrets
+      - name: Inject optional Android Firebase & signing secrets
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_PROPERTIES_B64: ${{ secrets.ANDROID_KEY_PROPERTIES_BASE64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_B64" |
-              base64 --decode > android/app/google-services.json
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 --decode > android/app/google-services.json
           fi
-
-          if [ -n "$ANDROID_KEYSTORE_B64" ] &&
-             [ -n "$ANDROID_KEY_PROPERTIES_B64" ]; then
-            echo "$ANDROID_KEYSTORE_B64" |
-              base64 --decode > android/app/upload-keystore.jks
-            echo "$ANDROID_KEY_PROPERTIES_B64" |
-              base64 --decode > android/key.properties
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEY_PROPERTIES_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
+            echo "$ANDROID_KEY_PROPERTIES_B64" | base64 --decode > android/key.properties
           else
-            echo "WARNING: Release signing secrets not set; Gradle falls back to debug signing."
+            echo "Signing secrets not set; using debug signing fallback for CI builds."
           fi
 
       - name: Install dependencies
@@ -204,33 +198,31 @@ jobs:
       - name: Build release AAB
         run: flutter build appbundle --release
 
-      - name: Prepare Android downloads
+      - name: Stage Android downloads
         run: |
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/DosePal-Android.apk
           cp build/app/outputs/bundle/release/app-release.aab dist/DosePal-Android.aab
           ls -lh dist/
 
-      - name: Upload Android APK & AAB to GitHub Release
+      - name: Upload APK & AAB to Release
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare_release.outputs.tag }}
         run: |
           for attempt in 1 2 3; do
-            if gh release upload "$RELEASE_TAG" \
+            if gh release upload "$TAG" \
               dist/DosePal-Android.apk \
               dist/DosePal-Android.aab \
               --repo "$REPO" --clobber; then
-              echo "Uploaded DosePal-Android.apk and DosePal-Android.aab successfully."
               exit 0
             fi
-            echo "Upload attempt $attempt failed; retrying in 5s..."
             sleep 5
           done
           exit 1
 
-  # 6. IOS BUILD
   build_ios:
     name: Build iOS Unsigned IPA
     needs: [verify, prepare_release]
@@ -245,29 +237,28 @@ jobs:
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Inject Firebase configuration
+      - name: Inject optional iOS GoogleService-Info.plist
         env:
           GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
         run: |
           if [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
-            echo "$GOOGLE_SERVICE_INFO_PLIST_B64" |
-              base64 --decode > ios/Runner/GoogleService-Info.plist
+            echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 --decode > ios/Runner/GoogleService-Info.plist
           fi
 
-      - name: Configure iOS
+      - name: Disable SwiftPM (CocoaPods single-graph linking)
         run: flutter config --no-enable-swift-package-manager
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Configure iOS deployment target
+      - name: Ensure iOS 15.0+ Podfile target
         run: |
           if [ -f ios/Podfile ]; then
             sed -i '' "s/^# *platform :ios.*/platform :ios, '15.0'/" ios/Podfile
             sed -i '' "s/^platform :ios.*/platform :ios, '15.0'/" ios/Podfile
           fi
 
-      - name: Build iOS
+      - name: Build iOS release (unsigned)
         run: flutter build ios --release --no-codesign
 
       - name: Package unsigned IPA
@@ -278,41 +269,40 @@ jobs:
           cp build/ios/ipa/DosePal-unsigned.ipa dist/DosePal-iOS-unsigned.ipa
           ls -lh dist/DosePal-iOS-unsigned.ipa
 
-      - name: Upload DosePal-iOS-unsigned.ipa to GitHub Release
+      - name: Upload DosePal-iOS-unsigned.ipa to Release
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare_release.outputs.tag }}
         run: |
           for attempt in 1 2 3; do
-            if gh release upload "$RELEASE_TAG" dist/DosePal-iOS-unsigned.ipa --repo "$REPO" --clobber; then
-              echo "Uploaded DosePal-iOS-unsigned.ipa successfully."
+            if gh release upload "$TAG" dist/DosePal-iOS-unsigned.ipa --repo "$REPO" --clobber; then
               exit 0
             fi
-            echo "Upload attempt $attempt failed; retrying in 5s..."
             sleep 5
           done
           exit 1
 
-  # 7. VERIFY ALL 4 RELEASE DOWNLOADS
-  publish_release:
-    name: Verify All DosePal Downloads
-    needs: [build_web, build_android, build_ios, build_functions]
+  verify_release:
+    name: Verify Release Downloads
+    needs: [prepare_release, build_web, build_android, build_ios, build_functions]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - name: Publish download summary and verify assets
+      - name: Verify all 4 files and write summary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare_release.outputs.tag }}
         run: |
           echo "## DosePal Build #${{ github.run_number }} Downloads" >> "$GITHUB_STEP_SUMMARY"
-          echo "Release page: https://github.com/${REPO}/releases/tag/${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Release page: https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| File | Size |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
-          ASSETS_JSON="$(gh release view "$RELEASE_TAG" --repo "$REPO" --json assets)"
-          echo "$ASSETS_JSON" | jq -r '.assets[] | "| [\(.name)](https://github.com/'"$REPO"'/releases/download/'"$RELEASE_TAG"'/\(.name)) | \((.size / 1048576 * 100 | floor) / 100) MB |"' >> "$GITHUB_STEP_SUMMARY"
+          ASSETS_JSON="$(gh release view "$TAG" --repo "$REPO" --json assets)"
+          echo "$ASSETS_JSON" | jq -r '.assets[] | "| [\(.name)](https://github.com/'"$REPO"'/releases/download/'"$TAG"'/\(.name)) | \((.size / 1048576 * 100 | floor) / 100) MB |"' >> "$GITHUB_STEP_SUMMARY"
           cat "$GITHUB_STEP_SUMMARY"
 
           MISSING=0
