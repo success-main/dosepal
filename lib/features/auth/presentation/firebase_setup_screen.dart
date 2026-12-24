@@ -27,7 +27,7 @@ class FirebaseSetupScreen extends ConsumerWidget {
           'firebase deploy --only firestore:rules,firestore:indexes,storage',
     ),
     (
-      title: '4. Build & preview Flutter Web (already linked to dosepal-d7821)',
+      title: '4. Build & run Flutter Web (dosepal-d7821 + SQLite WASM bundled)',
       command:
           'flutter run -d chrome --dart-define=WEB_RECAPTCHA_SITE_KEY=<your-public-site-key>',
     ),

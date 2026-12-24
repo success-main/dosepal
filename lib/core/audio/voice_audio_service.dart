@@ -33,20 +33,62 @@ class VoicePlaybackStatus {
   );
 }
 
-/// Manages private Firebase Storage caching, offline `just_audio` playback,
-/// and graceful on-device `flutter_tts` fallback when no cloud audio is cached.
+/// Manages looping offline incoming-call ringtone playback, private Firebase
+/// Storage TTS audio caching, offline `just_audio` playback, and graceful
+/// on-device `flutter_tts` fallback.
 class VoiceAudioService {
   VoiceAudioService({this._storage});
 
   final FirebaseStorage? _storage;
+  final AudioPlayer _ringPlayer = AudioPlayer();
   final AudioPlayer _player = AudioPlayer();
   final FlutterTts _tts = FlutterTts();
 
   final _statusController = StreamController<VoicePlaybackStatus>.broadcast();
   Stream<VoicePlaybackStatus> get statusStream => _statusController.stream;
 
+  bool _isRinging = false;
+  bool get isRinging => _isRinging;
+
   Future<void> _setStatus(VoicePlaybackStatus status) async {
     if (!_statusController.isClosed) _statusController.add(status);
+  }
+
+  /// Starts looping the bundled offline DosePal incoming-call chime.
+  /// Works on Android, iOS, and Web (subject to browser autoplay policy).
+  Future<void> startRinging({double volume = 1.0}) async {
+    if (_isRinging) return;
+    _isRinging = true;
+    try {
+      await _player.stop();
+      await _tts.stop();
+      await _ringPlayer.setAsset('assets/audio/dosepal_ringtone.wav');
+      await _ringPlayer.setLoopMode(LoopMode.one);
+      await _ringPlayer.setVolume(volume.clamp(0.0, 1.0));
+      unawaited(
+        _ringPlayer.play().catchError((Object e) {
+          AppLogger.info('VoiceAudioService', 'Ringtone autoplay deferred: $e');
+        }),
+      );
+    } catch (e) {
+      _isRinging = false;
+      AppLogger.warning('VoiceAudioService', 'Could not start ringtone', e);
+    }
+  }
+
+  /// Dynamically updates ringtone volume (e.g. Mute Ring button).
+  Future<void> setRingVolume(double volume) async {
+    try {
+      await _ringPlayer.setVolume(volume.clamp(0.0, 1.0));
+    } catch (_) {}
+  }
+
+  /// Stops looping incoming-call ringtone immediately.
+  Future<void> stopRinging() async {
+    _isRinging = false;
+    try {
+      await _ringPlayer.stop();
+    } catch (_) {}
   }
 
   /// Downloads private audio bytes via authenticated Firebase Storage SDK
@@ -82,7 +124,7 @@ class VoiceAudioService {
   }
 
   /// Plays cached audio if available offline; otherwise speaks the confirmed
-  /// script with on-device TTS where supported.
+  /// script with on-device TTS where supported. Always stops ringing first.
   Future<VoicePlaybackSource> playVoiceReminder({
     required String script,
     String? localCachePath,
@@ -129,28 +171,57 @@ class VoiceAudioService {
     // Tier 2: On-device TTS fallback
     try {
       await _tts.setLanguage(languageCode);
-      await _tts.setSpeechRate((clampedSpeed * 0.5).clamp(0.25, 0.85));
+      // flutter_tts uses 1.0 as normal speed on Web, ~0.5 on Android/iOS.
+      final ttsRate =
+          kIsWeb ? clampedSpeed.clamp(0.6, 1.5) : (clampedSpeed * 0.5).clamp(0.25, 0.85);
+      await _tts.setSpeechRate(ttsRate);
       await _tts.setVolume(clampedVolume);
+
+      _tts.setCompletionHandler(() {
+        unawaited(
+          _setStatus(
+            const VoicePlaybackStatus(
+              isPlaying: false,
+              source: VoicePlaybackSource.onDeviceTtsFallback,
+            ),
+          ),
+        );
+      });
+      _tts.setCancelHandler(() {
+        unawaited(
+          _setStatus(
+            const VoicePlaybackStatus(
+              isPlaying: false,
+              source: VoicePlaybackSource.onDeviceTtsFallback,
+            ),
+          ),
+        );
+      });
+      _tts.setErrorHandler((dynamic _) {
+        unawaited(
+          _setStatus(
+            const VoicePlaybackStatus(
+              isPlaying: false,
+              source: VoicePlaybackSource.none,
+              errorMessage:
+                  'Voice playback was interrupted. Read your confirmed instructions below.',
+            ),
+          ),
+        );
+      });
+
       await _setStatus(
         const VoicePlaybackStatus(
           isPlaying: true,
           source: VoicePlaybackSource.onDeviceTtsFallback,
         ),
       );
-      _tts.setCompletionHandler(() {
-        _setStatus(
-          const VoicePlaybackStatus(
-            isPlaying: false,
-            source: VoicePlaybackSource.onDeviceTtsFallback,
-          ),
-        );
-      });
       await _tts.speak(script);
       return VoicePlaybackSource.onDeviceTtsFallback;
     } catch (e) {
       AppLogger.warning('VoiceAudioService', 'TTS fallback unavailable', e);
       await _setStatus(
-        VoicePlaybackStatus(
+        const VoicePlaybackStatus(
           isPlaying: false,
           source: VoicePlaybackSource.none,
           errorMessage:
@@ -161,7 +232,19 @@ class VoiceAudioService {
     }
   }
 
+  /// Dynamically adjusts active voice playback volume.
+  Future<void> setVoiceVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 1.0);
+    try {
+      await _player.setVolume(clamped);
+    } catch (_) {}
+    try {
+      await _tts.setVolume(clamped);
+    } catch (_) {}
+  }
+
   Future<void> stop() async {
+    await stopRinging();
     try {
       await _player.stop();
     } catch (_) {}
@@ -173,6 +256,7 @@ class VoiceAudioService {
 
   Future<void> dispose() async {
     await stop();
+    await _ringPlayer.dispose();
     await _player.dispose();
     await _statusController.close();
   }

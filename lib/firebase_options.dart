@@ -23,6 +23,7 @@ class DefaultFirebaseOptions {
     messagingSenderId: '709104818064',
     projectId: 'dosepal-d7821',
     authDomain: 'dosepal-d7821.firebaseapp.com',
+    databaseURL: 'https://dosepal-d7821-default-rtdb.firebaseio.com',
     storageBucket: 'dosepal-d7821.firebasestorage.app',
     measurementId: 'G-T870BY785V',
   );

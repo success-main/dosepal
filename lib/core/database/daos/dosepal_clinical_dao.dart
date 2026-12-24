@@ -194,30 +194,52 @@ class DosePalClinicalDao {
           );
 
       // Optional initial stock record
+      Map<String, dynamic>? initialInventoryPayload;
+      String? initialInventoryId;
       if (initialQuantity != null) {
         final existingInv = await (_db.select(_db.medicationInventory)
               ..where((t) => t.uid.equals(uid) & t.medicationId.equals(medId)))
             .getSingleOrNull();
         final invId = existingInv?.id ?? _uuid.v4();
+        final safeQty = initialQuantity < 0 ? 0.0 : initialQuantity;
+        final safeInitial = existingInv?.initialQuantity ?? safeQty;
+        final safeUnitsPerDose =
+            unitsPerDose ?? existingInv?.unitsPerDose ?? 1.0;
+        final safeThreshold =
+            lowStockThreshold ?? existingInv?.lowStockThreshold ?? 5.0;
+        final unitLbl =
+            form.trim().isEmpty ? 'units' : '${form.trim()}(s)';
+        final safeExpiry = expiryDate?.toUtc() ?? existingInv?.expiryDate;
+        final safeNotes =
+            _nullIfBlank(pharmacy) ?? existingInv?.pharmacyNotes;
         await _db.into(_db.medicationInventory).insertOnConflictUpdate(
               MedicationInventoryCompanion(
                 id: Value(invId),
                 uid: Value(uid),
                 medicationId: Value(medId),
-                initialQuantity: Value(
-                  existingInv?.initialQuantity ?? initialQuantity,
-                ),
-                currentQuantity: Value(initialQuantity),
-                unitsPerDose: Value(unitsPerDose ?? existingInv?.unitsPerDose ?? 1.0),
-                lowStockThreshold: Value(
-                  lowStockThreshold ?? existingInv?.lowStockThreshold ?? 5.0,
-                ),
-                unitLabel: Value(form.trim().isEmpty ? 'units' : '${form.trim()}(s)'),
-                expiryDate: Value(expiryDate?.toUtc() ?? existingInv?.expiryDate),
-                pharmacyNotes: Value(_nullIfBlank(pharmacy) ?? existingInv?.pharmacyNotes),
+                initialQuantity: Value(safeInitial),
+                currentQuantity: Value(safeQty),
+                unitsPerDose: Value(safeUnitsPerDose),
+                lowStockThreshold: Value(safeThreshold),
+                unitLabel: Value(unitLbl),
+                expiryDate: Value(safeExpiry),
+                pharmacyNotes: Value(safeNotes),
                 updatedAt: Value(now),
               ),
             );
+        initialInventoryId = invId;
+        initialInventoryPayload = {
+          'id': invId,
+          'medicationId': medId,
+          'initialQuantity': safeInitial,
+          'currentQuantity': safeQty,
+          'unitsPerDose': safeUnitsPerDose,
+          'lowStockThreshold': safeThreshold,
+          'unitLabel': unitLbl,
+          'expiryDate': safeExpiry?.toIso8601String(),
+          'pharmacyNotes': safeNotes,
+          'updatedAt': now.toIso8601String(),
+        };
       }
 
       if (enqueueSync) {
@@ -241,6 +263,7 @@ class DosePalClinicalDao {
             'audioContentHash': hash,
             'audioVersion': nextAudioVersion,
             'status': existing?.status ?? 'active',
+            'isFavourite': existing?.isFavourite ?? false,
             'isOngoing': isOngoing,
             'voiceCallEnabled': voiceCallEnabled,
             'clinician': _nullIfBlank(clinician),
@@ -248,6 +271,7 @@ class DosePalClinicalDao {
             'notes': _nullIfBlank(notes),
             'startDate': startDate.toUtc().toIso8601String(),
             'endDate': isOngoing ? null : endDate?.toUtc().toIso8601String(),
+            'createdAt': (existing?.createdAt ?? now).toIso8601String(),
             'updatedAt': now.toIso8601String(),
           },
         );
@@ -268,9 +292,22 @@ class DosePalClinicalDao {
             'timezoneId': timezoneId,
             'isPaused': config.isPaused,
             'nextOccurrenceUtc': nextOcc?.scheduledUtc.toIso8601String(),
+            'createdAt': (existingSchedules.isNotEmpty
+                    ? existingSchedules.first.createdAt
+                    : now)
+                .toIso8601String(),
             'updatedAt': now.toIso8601String(),
           },
         );
+        if (initialInventoryId != null && initialInventoryPayload != null) {
+          await _coreDao.enqueueMutation(
+            uid: uid,
+            entityType: 'inventory',
+            entityId: initialInventoryId,
+            operation: 'upsert',
+            payload: initialInventoryPayload,
+          );
+        }
       }
 
       await addNotification(
@@ -327,8 +364,15 @@ class DosePalClinicalDao {
               'id': med.id,
               'name': med.name,
               'dosage': med.dosage,
+              'dosageUnit': med.dosageUnit,
+              'form': med.form,
               'instructions': med.instructions,
               'status': status,
+              'isFavourite': med.isFavourite,
+              'isOngoing': med.isOngoing,
+              'voiceCallEnabled': med.voiceCallEnabled,
+              'audioVersion': med.audioVersion,
+              'archivedAt': status == 'archived' ? now.toIso8601String() : null,
               'updatedAt': now.toIso8601String(),
             },
           );
@@ -341,15 +385,41 @@ class DosePalClinicalDao {
     required String uid,
     required String medicationId,
     required bool isFavourite,
+    bool enqueueSync = false,
   }) async {
+    final now = DateTime.now().toUtc();
     await (_db.update(_db.medications)
           ..where((t) => t.uid.equals(uid) & t.id.equals(medicationId)))
         .write(
       MedicationsCompanion(
         isFavourite: Value(isFavourite),
-        updatedAt: Value(DateTime.now().toUtc()),
+        updatedAt: Value(now),
       ),
     );
+    if (enqueueSync) {
+      final med = await getMedication(uid, medicationId);
+      if (med != null) {
+        await _coreDao.enqueueMutation(
+          uid: uid,
+          entityType: 'medication',
+          entityId: medicationId,
+          operation: 'upsert',
+          payload: {
+            'id': med.id,
+            'name': med.name,
+            'dosage': med.dosage,
+            'dosageUnit': med.dosageUnit,
+            'form': med.form,
+            'instructions': med.instructions,
+            'status': med.status,
+            'isFavourite': isFavourite,
+            'voiceCallEnabled': med.voiceCallEnabled,
+            'audioVersion': med.audioVersion,
+            'updatedAt': now.toIso8601String(),
+          },
+        );
+      }
+    }
   }
 
   Future<void> markMedicationViewed(String uid, String medicationId) async {
@@ -866,9 +936,16 @@ class DosePalClinicalDao {
           payload: {
             'id': logId,
             'medicationId': existing.medicationId,
+            'scheduleId': existing.scheduleId,
+            'reminderId': existing.reminderId,
+            'deviceId': existing.deviceId,
             'status': newStatus.storageKey,
+            'notes': _nullIfBlank(notes) ?? existing.notes,
+            'scheduledForUtc': existing.scheduledForUtc?.toIso8601String(),
             'isCorrected': true,
-            'correctedFromStatus': existing.status,
+            'correctedFromStatus': existing.isCorrected
+                ? existing.correctedFromStatus
+                : existing.status,
             'correctionReason': reason.trim(),
             'eventTimestamp': existing.eventTimestampUtc.toIso8601String(),
             'updatedAt': now.toIso8601String(),
@@ -943,10 +1020,16 @@ class DosePalClinicalDao {
         payload: {
           'id': id,
           'medicationId': medicationId,
+          'initialQuantity': existing?.initialQuantity ?? currentQuantity,
           'currentQuantity': currentQuantity < 0 ? 0 : currentQuantity,
           'unitsPerDose': unitsPerDose <= 0 ? 1 : unitsPerDose,
           'lowStockThreshold': lowStockThreshold,
           'unitLabel': unitLabel,
+          'purchaseDate':
+              (purchaseDate?.toUtc() ?? existing?.purchaseDate)?.toIso8601String(),
+          'expiryDate':
+              (expiryDate?.toUtc() ?? existing?.expiryDate)?.toIso8601String(),
+          'pharmacyNotes': _nullIfBlank(pharmacyNotes),
           'updatedAt': now.toIso8601String(),
         },
       );
@@ -1000,6 +1083,19 @@ class DosePalClinicalDao {
             'currentQuantity': nextQty,
             'lastRefilledAt': now.toIso8601String(),
             'updatedAt': now.toIso8601String(),
+          },
+        );
+        await _coreDao.enqueueMutation(
+          uid: uid,
+          entityType: 'refill_event',
+          entityId: eventId,
+          operation: 'create',
+          payload: {
+            'id': eventId,
+            'medicationId': medicationId,
+            'quantityAdded': quantityAdded,
+            'notes': _nullIfBlank(notes),
+            'createdAt': now.toIso8601String(),
           },
         );
       }
@@ -1179,6 +1275,44 @@ class DosePalClinicalDao {
   Future<void> markAllNotificationsRead(String uid) async {
     await (_db.update(_db.appNotifications)..where((t) => t.uid.equals(uid)))
         .write(const AppNotificationsCompanion(isRead: Value(true)));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote Hydration Helpers (never re-enqueue outbound sync mutations)
+  // ---------------------------------------------------------------------------
+
+  Future<void> upsertMedicationFromRemote(MedicationsCompanion row) async {
+    await _db.into(_db.medications).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertScheduleFromRemote(ReminderSchedulesCompanion row) async {
+    await _db.into(_db.reminderSchedules).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertVoiceReminderFromRemote(
+    VoiceRemindersCompanion row,
+  ) async {
+    await _db.into(_db.voiceReminders).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertDoseLogFromRemote(DoseLogsCompanion row) async {
+    await _db.into(_db.doseLogs).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertInventoryFromRemote(
+    MedicationInventoryCompanion row,
+  ) async {
+    await _db.into(_db.medicationInventory).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertRefillEventFromRemote(RefillEventsCompanion row) async {
+    await _db
+        .into(_db.refillEvents)
+        .insert(row, mode: InsertMode.insertOrIgnore);
+  }
+
+  Future<void> upsertVitalFromRemote(VitalRecordsCompanion row) async {
+    await _db.into(_db.vitalRecords).insertOnConflictUpdate(row);
   }
 
   static String? _nullIfBlank(String? value) {

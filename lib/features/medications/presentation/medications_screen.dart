@@ -296,6 +296,8 @@ class _MedicationsScreenState extends ConsumerState<MedicationsScreen> {
                                                     medicationId: med.id,
                                                     isFavourite:
                                                         !med.isFavourite,
+                                                    enqueueSync: user
+                                                        .isCloudAuthenticated,
                                                   ),
                                         ),
                                       ],

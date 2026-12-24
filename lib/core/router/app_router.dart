@@ -202,6 +202,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '${AppRoutes.voiceCall}/:reminderId',
         builder: (_, state) => VoiceCallScreen(
           reminderId: state.pathParameters['reminderId']!,
+          initialAction: state.uri.queryParameters['action'],
         ),
       ),
       GoRoute(

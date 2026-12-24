@@ -1,3 +1,4 @@
+import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -65,6 +66,7 @@ class FirebaseBootstrap {
           : Firebase.app();
 
       await _activateAppCheck();
+      await _initializeAnalytics();
       _configureCrashlytics();
 
       AppLogger.info(
@@ -122,6 +124,27 @@ class FirebaseBootstrap {
       }
     } catch (e) {
       AppLogger.warning('FirebaseBootstrap', 'App Check activation skipped', e);
+    }
+  }
+
+  static Future<void> _initializeAnalytics() async {
+    try {
+      final supported = kIsWeb ||
+          defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS;
+      if (!supported) return;
+      final analytics = FirebaseAnalytics.instance;
+      if (kIsWeb) {
+        final ok = await analytics.isSupported();
+        if (!ok) return;
+      }
+      await analytics.setAnalyticsCollectionEnabled(true);
+      await analytics.logAppOpen();
+    } catch (e) {
+      // Never block app startup when analytics is blocked by browser privacy
+      // extensions or unavailable in local environments.
+      AppLogger.info('FirebaseBootstrap', 'Analytics init skipped: $e');
     }
   }
 

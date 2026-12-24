@@ -6,16 +6,39 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../features/scheduling/domain/schedule_engine.dart';
 import '../../features/scheduling/domain/schedule_models.dart';
+import '../config/env_config.dart';
 import '../security/app_logger.dart';
 
-/// Action identifiers mirrored by Android Kotlin / iOS Swift categories.
+/// Top-level background entry point for notification action taps when the app
+/// is backgrounded or closed. Runs in a separate Flutter isolate on Android/iOS.
+@pragma('vm:entry-point')
+void dosePalBackgroundNotificationHandler(NotificationResponse response) {
+  final payload = response.payload ?? '';
+  final actionId = response.actionId;
+  if (payload.isEmpty) return;
+
+  // Cancel the insistent ringing notification immediately when Declined.
+  if (actionId == ReminderNotificationActions.actionDecline) {
+    final plugin = FlutterLocalNotificationsPlugin();
+    final id = response.id;
+    if (id != null) {
+      unawaited(plugin.cancel(id: id));
+    }
+  }
+}
+
+/// Action & channel identifiers mirrored by Android Kotlin / iOS Swift config.
 class ReminderNotificationActions {
   const ReminderNotificationActions._();
 
   static const String categoryId = 'DOSEPAL_VOICECALL_REMINDER';
-  static const String channelId = 'dosepal_voice_reminders';
+  static const String channelId = 'dosepal_voice_reminders_v2';
   static const String actionAnswer = 'ANSWER_VOICECALL';
   static const String actionDecline = 'DECLINE_VOICECALL';
+
+  /// Android Notification.FLAG_INSISTENT — continuously loops ringtone until
+  /// user answers, declines, or timeoutAfter (45s) elapses.
+  static const int androidFlagInsistent = 4;
 }
 
 class NotificationPermissionReport {
@@ -32,10 +55,13 @@ class NotificationPermissionReport {
   final String note;
 }
 
-/// Platform-adaptive local notification scheduler.
-/// - Android: High-importance channel, Answer/Decline actions, exact alarm check
-///   with inexact fallback, full-screen intent only where eligible.
-/// - iOS: Local notifications with action categories (never CallKit/PushKit).
+/// Platform-adaptive background/closed-app reminder scheduler.
+/// - Android: High-priority alarm-stream channel (`dosepal_voice_reminders_v2`),
+///   looping `FLAG_INSISTENT` ringtone, lock-screen full-screen intent where
+///   permitted, Answer/Decline actions, exact-alarm scheduling with inexact
+///   fallback, and 45s auto-timeout.
+/// - iOS: Time-sensitive `UNUserNotificationCenter` local notifications with
+///   Answer/Decline categories (strictly compliant — never CallKit/PushKit).
 /// - Web/Desktop: Honest no-op adapter (Web relies on FCM + backend retry).
 class ReminderNotificationService {
   ReminderNotificationService({FlutterLocalNotificationsPlugin? plugin})
@@ -58,13 +84,18 @@ class ReminderNotificationService {
       requestAlertPermission: false,
       requestBadgePermission: false,
       requestSoundPermission: false,
+      defaultPresentAlert: true,
+      defaultPresentBadge: true,
+      defaultPresentSound: true,
+      defaultPresentBanner: true,
+      defaultPresentList: true,
       notificationCategories: [
         DarwinNotificationCategory(
           ReminderNotificationActions.categoryId,
           actions: [
             DarwinNotificationAction.plain(
               ReminderNotificationActions.actionAnswer,
-              'Answer Reminder',
+              'Answer Call',
               options: {DarwinNotificationActionOption.foreground},
             ),
             DarwinNotificationAction.plain(
@@ -91,8 +122,20 @@ class ReminderNotificationService {
             onNotificationTap?.call(payload, response.actionId);
           }
         },
+        onDidReceiveBackgroundNotificationResponse:
+            dosePalBackgroundNotificationHandler,
       );
       _initialized = true;
+
+      // Deliver cold-launch payload when the app was closed and opened by
+      // tapping the ringing reminder notification.
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      final response = launch?.notificationResponse;
+      if (launch?.didNotificationLaunchApp == true &&
+          response?.payload != null &&
+          response!.payload!.isNotEmpty) {
+        onNotificationTap?.call(response.payload!, response.actionId);
+      }
     } catch (e) {
       AppLogger.warning(
         'ReminderNotificationService',
@@ -124,7 +167,9 @@ class ReminderNotificationService {
         exactAlarmsGranted: exactOk,
         fullScreenIntentEligible: fsiOk,
         note: exactOk
-            ? 'Android exact alarms enabled. Force-stopping DosePal or Do Not Disturb can still block alerts.'
+            ? (fsiOk
+                ? 'Exact alarms and full-screen incoming call reminders are enabled. Reminders ring even when DosePal is closed unless force-stopped.'
+                : 'Exact alarms enabled, but full-screen lock-screen intent is disabled in Android settings. Reminders will ring as heads-up calls.')
             : 'Using standard inexact alarm fallback because exact-alarm permission is not granted.',
       );
     }
@@ -142,7 +187,7 @@ class ReminderNotificationService {
         exactAlarmsGranted: ok,
         fullScreenIntentEligible: false,
         note:
-            'iOS uses local notifications and respects Focus/Silent modes (never CallKit or PushKit).',
+            'iOS uses time-sensitive local notifications and respects Focus/Silent modes (strictly Apple-compliant — never CallKit or PushKit).',
       );
     }
     return const NotificationPermissionReport(
@@ -153,51 +198,125 @@ class ReminderNotificationService {
     );
   }
 
-  /// Pre-schedules attempt 1 and attempt 2 (+2 min) locally so offline devices
-  /// remain dependable. Call [cancelRetryForReminder] immediately on Answer.
+  /// Pre-schedules attempt 1 and attempt 2 (+2 min) locally so offline and
+  /// closed devices still ring reliably. Call [cancelRetryForReminder] on Answer.
   Future<void> scheduleVoiceReminderCycle({
     required String reminderId,
     required ScheduledOccurrence occurrence,
     required bool privacyMode,
     required bool allowRetry,
-    bool useFullScreenIfEligible = false,
+    bool useFullScreenIfEligible = true,
   }) async {
     if (kIsWeb || !_initialized) return;
 
     final title = privacyMode
-        ? 'DosePal Medication Reminder'
-        : 'Time for ${occurrence.medicationName}';
+        ? 'DosePal VoiceCall™ Reminder'
+        : 'Incoming: ${occurrence.medicationName}';
     final body = privacyMode
-        ? 'Open DosePal to view your scheduled instructions.'
+        ? 'Tap Answer to hear your scheduled medication instructions.'
         : '${occurrence.dosageSummary} · Tap Answer to open DosePal VoiceCall™';
 
     final loc = ScheduleEngine.resolveLocation(occurrence.timezoneId);
+    final now = tz.TZDateTime.now(loc);
     final attempt1 = tz.TZDateTime.from(occurrence.scheduledUtc, loc);
-    if (attempt1.isAfter(tz.TZDateTime.now(loc))) {
+    if (attempt1.isAfter(now)) {
       await _scheduleSingle(
         id: _attempt1Id(reminderId),
         when: attempt1,
         title: title,
         body: body,
-        payload: '$reminderId|1',
+        payload: '$reminderId|1|${occurrence.medicationId}',
         fullScreen: useFullScreenIfEligible,
       );
     }
 
     if (allowRetry) {
-      final attempt2 = attempt1.add(const Duration(minutes: 2));
-      if (attempt2.isAfter(tz.TZDateTime.now(loc))) {
+      final attempt2 = attempt1.add(EnvConfig.voiceCallRetryDelay);
+      if (attempt2.isAfter(now)) {
         await _scheduleSingle(
           id: _attempt2Id(reminderId),
           when: attempt2,
           title: privacyMode
-              ? 'DosePal Follow-Up Reminder'
+              ? 'DosePal Follow-Up Call (2 of 2)'
               : 'Follow-Up: ${occurrence.medicationName}',
-          body: 'Final reminder attempt (2 of 2). Tap to respond.',
-          payload: '$reminderId|2',
+          body: 'Final reminder attempt (2 of 2). Tap Answer to respond.',
+          payload: '$reminderId|2|${occurrence.medicationId}',
           fullScreen: useFullScreenIfEligible,
         );
       }
+    }
+  }
+
+  /// Schedules ONLY the 2nd (final) follow-up retry notification — used when
+  /// Attempt 1 was declined or timed out from a live/manual VoiceCall™ session.
+  Future<void> scheduleRetryOnly({
+    required String reminderId,
+    required String medicationId,
+    required String medicationName,
+    required String timezoneId,
+    required DateTime retryScheduledUtc,
+    required bool privacyMode,
+  }) async {
+    if (kIsWeb || !_initialized) return;
+    final loc = ScheduleEngine.resolveLocation(timezoneId);
+    final when = tz.TZDateTime.from(retryScheduledUtc.toUtc(), loc);
+    if (!when.isAfter(tz.TZDateTime.now(loc))) return;
+    await _scheduleSingle(
+      id: _attempt2Id(reminderId),
+      when: when,
+      title: privacyMode
+          ? 'DosePal Follow-Up Call (2 of 2)'
+          : 'Follow-Up: $medicationName',
+      body: 'Final reminder attempt (2 of 2). Tap Answer to respond.',
+      payload: '$reminderId|2|$medicationId',
+      fullScreen: true,
+    );
+  }
+
+  /// Cancels stale local notifications and schedules up to 24 upcoming
+  /// occurrences over the next 72 hours (max 48 notifications total — safely
+  /// under iOS's 64 pending notification ceiling).
+  Future<void> rescheduleUpcomingWindow({
+    required List<MedicationScheduleConfig> configs,
+    required bool privacyMode,
+    required bool allowRetry,
+  }) async {
+    if (kIsWeb || !_initialized) return;
+    try {
+      await _plugin.cancelAll();
+      final nowUtc = DateTime.now().toUtc();
+      final endUtc = nowUtc.add(const Duration(hours: 72));
+      final occurrences = <ScheduledOccurrence>[];
+      for (final c in configs) {
+        if (c.isPaused || !c.medicationActive || !c.voiceCallEnabled) continue;
+        occurrences.addAll(
+          ScheduleEngine.expandOccurrences(
+            c,
+            rangeStartUtc: nowUtc,
+            rangeEndUtc: endUtc,
+            maxResults: 12,
+          ),
+        );
+      }
+      occurrences.sort((a, b) => a.scheduledUtc.compareTo(b.scheduledUtc));
+      final capped = occurrences.take(24).toList();
+      for (final occ in capped) {
+        final reminderId =
+            'vr_${occ.scheduleId}_${occ.scheduledUtc.toUtc().millisecondsSinceEpoch}';
+        await scheduleVoiceReminderCycle(
+          reminderId: reminderId,
+          occurrence: occ,
+          privacyMode: privacyMode,
+          allowRetry: allowRetry,
+          useFullScreenIfEligible: true,
+        );
+      }
+    } catch (e) {
+      AppLogger.warning(
+        'ReminderNotificationService',
+        'Could not reschedule upcoming reminder window',
+        e,
+      );
     }
   }
 
@@ -214,29 +333,46 @@ class ReminderNotificationService {
         ReminderNotificationActions.channelId,
         'DosePal VoiceCall™ Reminders',
         channelDescription:
-            'High-priority medication reminders with Answer and Decline actions.',
+            'Incoming simulated voice call medication reminders with Answer and Decline actions.',
         importance: Importance.max,
-        priority: Priority.high,
+        priority: Priority.max,
         fullScreenIntent: fullScreen,
-        category: AndroidNotificationCategory.alarm,
+        category: AndroidNotificationCategory.call,
         visibility: NotificationVisibility.private,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        sound: const RawResourceAndroidNotificationSound('dosepal_ringtone'),
+        playSound: true,
+        enableVibration: true,
+        vibrationPattern: Int64List.fromList(const [0, 500, 400, 500, 800, 500]),
+        ongoing: true,
+        autoCancel: true,
+        timeoutAfter: EnvConfig.voiceCallRingTimeoutSeconds * 1000,
+        additionalFlags: Int32List.fromList(
+          const [ReminderNotificationActions.androidFlagInsistent],
+        ),
         actions: const [
           AndroidNotificationAction(
             ReminderNotificationActions.actionAnswer,
             'Answer',
             showsUserInterface: true,
+            cancelNotification: true,
           ),
           AndroidNotificationAction(
             ReminderNotificationActions.actionDecline,
             'Decline',
+            showsUserInterface: false,
+            cancelNotification: true,
           ),
         ],
       ),
       iOS: const DarwinNotificationDetails(
         categoryIdentifier: ReminderNotificationActions.categoryId,
+        interruptionLevel: InterruptionLevel.timeSensitive,
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
+        presentBanner: true,
+        presentList: true,
       ),
     );
 
@@ -262,6 +398,11 @@ class ReminderNotificationService {
         payload: payload,
       );
     }
+  }
+
+  Future<void> cancelActiveForReminder(String reminderId) async {
+    if (kIsWeb || !_initialized) return;
+    await _plugin.cancel(id: _attempt1Id(reminderId));
   }
 
   Future<void> cancelRetryForReminder(String reminderId) async {

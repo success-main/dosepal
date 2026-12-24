@@ -30,6 +30,8 @@ class _NotificationsCentreScreenState
   Widget build(BuildContext context) {
     final user = ref.watch(sessionProvider).user;
     final items = ref.watch(appNotificationsProvider).asData?.value ?? const [];
+    final announcements =
+        ref.watch(systemAnnouncementsProvider).asData?.value ?? const [];
     final caps = ref.watch(platformCapabilitiesProvider);
     final colors = context.dpColors;
     final theme = Theme.of(context);
@@ -79,6 +81,36 @@ class _NotificationsCentreScreenState
                     ),
                   ),
                   const SizedBox(height: DosePalSpacing.md),
+                  if (announcements.isNotEmpty) ...[
+                    Text(
+                      'Platform Announcements',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: DosePalSpacing.xs),
+                    for (final a in announcements) ...[
+                      InfoNoticeBanner(
+                        icon: a.severity == 'critical'
+                            ? Icons.error_outline_rounded
+                            : (a.severity == 'warning'
+                                ? Icons.warning_amber_rounded
+                                : Icons.campaign_outlined),
+                        title: a.title,
+                        message: a.body,
+                        toneColor: a.severity == 'critical'
+                            ? colors.error
+                            : (a.severity == 'warning'
+                                ? colors.warningText
+                                : colors.accentCyan),
+                        backgroundColor: a.severity == 'critical'
+                            ? colors.errorSoft
+                            : (a.severity == 'warning'
+                                ? colors.warningSoft
+                                : colors.infoSoft),
+                      ),
+                      const SizedBox(height: DosePalSpacing.xs),
+                    ],
+                    const SizedBox(height: DosePalSpacing.sm),
+                  ],
                   if (items.isEmpty)
                     const DosePalCard(
                       child: EmptyStateView(

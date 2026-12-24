@@ -266,7 +266,10 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
             enqueueSync: user.isCloudAuthenticated,
           );
 
-      // Schedule next local reminder cycle offline on supported mobile OS.
+      // Refresh the rolling 72-hour native OS alarm window (max 24 cycles)
+      // so reminders keep ringing even when the app is closed.
+      await rescheduleAllUpcomingReminders(ref);
+      // Ensure next occurrence also has a local VoiceReminder record ready.
       final configs = await ref.read(clinicalDaoProvider).getScheduleConfigs(user.uid);
       final targetConfig = configs
           .where((c) => c.medicationId == medId)
@@ -280,22 +283,13 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
         if (next != null) {
           final med = await ref.read(clinicalDaoProvider).getMedication(user.uid, medId);
           if (med != null) {
-            final reminder =
-                await ref.read(clinicalDaoProvider).createOrLoadVoiceReminder(
-                      uid: user.uid,
-                      medication: med,
-                      scheduleId: targetConfig.scheduleId,
-                      scheduledUtc: next.scheduledUtc,
-                      timezoneId: targetConfig.timezoneId,
-                      retryAllowed: settings?.retryNotificationEnabled ?? true,
-                    );
-            await ref
-                .read(reminderNotificationServiceProvider)
-                .scheduleVoiceReminderCycle(
-                  reminderId: reminder.id,
-                  occurrence: next,
-                  privacyMode: settings?.privacyMode ?? true,
-                  allowRetry: settings?.retryNotificationEnabled ?? true,
+            await ref.read(clinicalDaoProvider).createOrLoadVoiceReminder(
+                  uid: user.uid,
+                  medication: med,
+                  scheduleId: targetConfig.scheduleId,
+                  scheduledUtc: next.scheduledUtc,
+                  timezoneId: targetConfig.timezoneId,
+                  retryAllowed: settings?.retryNotificationEnabled ?? true,
                 );
           }
         }

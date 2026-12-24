@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -17,6 +19,7 @@ import '../database/daos/dosepal_clinical_dao.dart';
 import '../database/daos/dosepal_dao.dart';
 import '../firebase/firebase_bootstrap.dart';
 import '../network/connectivity_service.dart';
+import '../notifications/push_notification_service.dart';
 import '../notifications/reminder_notification_service.dart';
 import '../security/app_lock_service.dart';
 import '../security/app_logger.dart';
@@ -75,6 +78,46 @@ final reminderNotificationServiceProvider =
     Provider<ReminderNotificationService>((ref) {
   return ReminderNotificationService();
 });
+
+final pushNotificationServiceProvider =
+    Provider<PushNotificationService>((ref) {
+  final bootstrap = ref.watch(firebaseBootstrapStateProvider);
+  final service = PushNotificationService(
+    messaging: bootstrap.isReady ? FirebaseMessaging.instance : null,
+    firestore: bootstrap.isReady ? FirebaseFirestore.instance : null,
+  );
+  ref.onDispose(() => unawaited(service.dispose()));
+  return service;
+});
+
+/// Holds a deep-link route (e.g. `/voice-call/<id>?action=answer`) received
+/// while the app was closed, locked, or still hydrating auth state.
+class PendingReminderRouteController extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void setPending(String route) => state = route;
+  void clear() => state = null;
+}
+
+final pendingReminderRouteProvider =
+    NotifierProvider<PendingReminderRouteController, String?>(
+  PendingReminderRouteController.new,
+);
+
+/// Refreshes the native OS 72-hour rolling window of scheduled VoiceCall™
+/// alarms so closed apps keep ringing every day without needing to be reopened.
+Future<void> rescheduleAllUpcomingReminders(WidgetRef ref) async {
+  final user = ref.read(sessionProvider).user;
+  if (user == null || kIsWeb) return;
+  final configs = await ref.read(clinicalDaoProvider).getScheduleConfigs(user.uid);
+  final settings = await ref.read(dosePalDaoProvider).getSettings(user.uid);
+  await ref.read(reminderNotificationServiceProvider).rescheduleUpcomingWindow(
+        configs: configs,
+        privacyMode: settings?.privacyMode ?? true,
+        allowRetry: settings?.retryNotificationEnabled ?? true,
+      );
+}
 
 final secureStorageProvider = Provider<SecureStorageService>((ref) {
   return FlutterSecureStorageService();
@@ -304,6 +347,15 @@ class SessionController extends Notifier<SessionState> {
     final repo = ref.read(authRepositoryProvider);
 
     if (user.isCloudAuthenticated && repo != null) {
+      // 1. Re-authenticate first when a password is supplied so a wrong
+      // password never wipes cloud records prematurely.
+      if (currentPassword != null && currentPassword.isNotEmpty) {
+        await repo.reauthenticate(currentPassword: currentPassword);
+      }
+      // 2. Delete mutable Firestore user docs while auth token is still valid.
+      // (Immutable auditLogs require the `deleteUserAccountData` Cloud Function.)
+      await ref.read(syncEngineProvider).deleteMutableUserData(user.uid);
+      // 3. Delete Firebase Authentication account.
       await repo.deleteAccount(currentPassword: currentPassword);
     }
 
@@ -509,6 +561,27 @@ final unreadNotificationsCountProvider = StreamProvider<int>((ref) {
   return ref.watch(clinicalDaoProvider).watchUnreadNotificationsCount(user.uid);
 });
 
+/// Global runtime configuration controlled from the DosePal Admin Console.
+final remoteAppConfigProvider = StreamProvider<RemoteAppConfig?>((ref) {
+  final user = ref.watch(sessionProvider).user;
+  final bootstrap = ref.watch(firebaseBootstrapStateProvider);
+  if (user == null || !user.isCloudAuthenticated || !bootstrap.isReady) {
+    return Stream.value(null);
+  }
+  return ref.watch(syncEngineProvider).watchAppConfig();
+});
+
+/// Active system-wide announcements published from the DosePal Admin Console.
+final systemAnnouncementsProvider =
+    StreamProvider<List<SystemAnnouncement>>((ref) {
+  final user = ref.watch(sessionProvider).user;
+  final bootstrap = ref.watch(firebaseBootstrapStateProvider);
+  if (user == null || !user.isCloudAuthenticated || !bootstrap.isReady) {
+    return Stream.value(const []);
+  }
+  return ref.watch(syncEngineProvider).watchActiveAnnouncements();
+});
+
 final themeModeProvider = Provider<ThemeMode>((ref) {
   final settings = ref.watch(activeSettingsProvider).asData?.value;
   switch (settings?.themeMode) {
@@ -526,14 +599,29 @@ final themeModeProvider = Provider<ThemeMode>((ref) {
 // -----------------------------------------------------------------------------
 
 class SyncStatusController extends Notifier<SyncStatus> {
+  Timer? _autoFlushTimer;
+
   @override
   SyncStatus build() {
+    ref.onDispose(() => _autoFlushTimer?.cancel());
+
     ref.listen<AsyncValue<bool>>(isOnlineProvider, (_, next) {
       if (next.asData?.value == true) {
-        unawaited(syncNow());
-      } else if (next.asData?.value == false) {
+        unawaited(syncNow(pullRemote: true));
+      } else if (next.asData?.value == false && !kIsWeb) {
         state = state.copyWith(phase: SyncPhase.offline);
       }
+    });
+
+    // Auto-flush whenever any DAO enqueues outbound mutations (debounced so
+    // multi-row saves like onboarding batch cleanly into one sync pass).
+    ref.listen<AsyncValue<int>>(pendingSyncCountProvider, (_, next) {
+      final count = next.asData?.value ?? 0;
+      if (count <= 0) return;
+      _autoFlushTimer?.cancel();
+      _autoFlushTimer = Timer(const Duration(milliseconds: 600), () {
+        unawaited(syncNow(pullRemote: false));
+      });
     });
 
     final user = ref.watch(sessionProvider).user;
@@ -541,15 +629,20 @@ class SyncStatusController extends Notifier<SyncStatus> {
     if (user == null || user.isLocalOnly || !bootstrap.isReady) {
       return const SyncStatus(phase: SyncPhase.localOnly);
     }
+
+    // Hydrate from Firestore and flush pending local edits on session start.
+    Future.microtask(() => syncNow(pullRemote: true));
     return const SyncStatus(phase: SyncPhase.idle);
   }
 
-  Future<void> syncNow() async {
+  Future<void> syncNow({bool pullRemote = true}) async {
     final user = ref.read(sessionProvider).user;
     if (user == null) return;
     final bootstrap = ref.read(firebaseBootstrapStateProvider);
-    final isOnline =
-        ref.read(isOnlineProvider).asData?.value ?? false;
+    final connectivityOnline = ref.read(isOnlineProvider).asData?.value;
+    // On Web, connectivity_plus can report transient false negatives; attempt
+    // sync directly and let Firestore surface real network errors with backoff.
+    final isOnline = kIsWeb ? true : (connectivityOnline ?? true);
 
     if (!bootstrap.isReady || user.isLocalOnly) {
       state = SyncStatus(
@@ -560,11 +653,18 @@ class SyncStatusController extends Notifier<SyncStatus> {
     }
 
     state = state.copyWith(phase: SyncPhase.syncing, clearError: true);
-    final next = await ref.read(syncEngineProvider).flush(
-          uid: user.uid,
-          isOnline: isOnline,
-          isCloudEnabled: bootstrap.isReady && user.isCloudAuthenticated,
-        );
+    final engine = ref.read(syncEngineProvider);
+    final next = await engine.flush(
+      uid: user.uid,
+      isOnline: isOnline,
+      isCloudEnabled: bootstrap.isReady && user.isCloudAuthenticated,
+    );
+    if (pullRemote && isOnline && next.phase != SyncPhase.offline) {
+      await engine.pullRemoteData(
+        uid: user.uid,
+        clinicalDao: ref.read(clinicalDaoProvider),
+      );
+    }
     state = next;
   }
 }

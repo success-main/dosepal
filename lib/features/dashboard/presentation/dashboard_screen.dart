@@ -35,6 +35,11 @@ class DashboardScreen extends ConsumerWidget {
     final medMap = {for (final m in meds) m.id: m};
     final unreadAlerts =
         ref.watch(unreadNotificationsCountProvider).asData?.value ?? 0;
+    final appConfig = ref.watch(remoteAppConfigProvider).asData?.value;
+    final announcements =
+        ref.watch(systemAnnouncementsProvider).asData?.value ?? const [];
+    final topAnnouncement =
+        announcements.isEmpty ? null : announcements.first;
     final nowUtc = DateTime.now().toUtc();
     final upcomingOccurrences = <ScheduledOccurrence>[];
     for (final c in configs) {
@@ -135,6 +140,53 @@ class DashboardScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: DosePalSpacing.sm),
+
+              // Admin-controlled maintenance / global announcement banners
+              if (appConfig?.maintenanceMode == true) ...[
+                InfoNoticeBanner(
+                  icon: Icons.build_outlined,
+                  title: 'Maintenance notice',
+                  message: appConfig?.announcementBanner ??
+                      'DosePal cloud services are undergoing maintenance. Your local reminders and SQLite logs continue working normally.',
+                  toneColor: colors.warningText,
+                  backgroundColor: colors.warningSoft,
+                ),
+                const SizedBox(height: DosePalSpacing.sm),
+              ] else if (appConfig?.announcementBanner != null) ...[
+                InfoNoticeBanner(
+                  icon: Icons.campaign_outlined,
+                  title: 'DosePal Notice',
+                  message: appConfig!.announcementBanner!,
+                  toneColor: colors.accentCyan,
+                  backgroundColor: colors.infoSoft,
+                ),
+                const SizedBox(height: DosePalSpacing.sm),
+              ] else if (topAnnouncement != null) ...[
+                InfoNoticeBanner(
+                  icon: topAnnouncement.severity == 'critical'
+                      ? Icons.error_outline_rounded
+                      : (topAnnouncement.severity == 'warning'
+                          ? Icons.warning_amber_rounded
+                          : Icons.campaign_outlined),
+                  title: topAnnouncement.title,
+                  message: topAnnouncement.body,
+                  toneColor: topAnnouncement.severity == 'critical'
+                      ? colors.error
+                      : (topAnnouncement.severity == 'warning'
+                          ? colors.warningText
+                          : colors.accentCyan),
+                  backgroundColor: topAnnouncement.severity == 'critical'
+                      ? colors.errorSoft
+                      : (topAnnouncement.severity == 'warning'
+                          ? colors.warningSoft
+                          : colors.infoSoft),
+                  actionLabel: announcements.length > 1 ? 'View all' : null,
+                  onAction: announcements.length > 1
+                      ? () => context.push(AppRoutes.notifications)
+                      : null,
+                ),
+                const SizedBox(height: DosePalSpacing.sm),
+              ],
 
               // Honest sync / local-only banner when relevant
               if (user?.isLocalOnly == true) ...[

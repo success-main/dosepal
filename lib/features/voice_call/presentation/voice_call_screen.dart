@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/audio/voice_audio_service.dart';
+import '../../../core/config/env_config.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/dosepal_colors.dart';
@@ -16,15 +18,32 @@ import '../../../core/widgets/dosepal_logo.dart';
 import '../../voice_call/domain/reminder_state_machine.dart';
 import '../../voice_call/domain/voice_script_builder.dart';
 
-/// DosePal VoiceCall™ simulated incoming-call medication reminder screen.
+enum _CallViewPhase {
+  loading,
+  ringing,
+  answered,
+  missed,
+  confirmed,
+  missing,
+}
+
+/// Production-ready DosePal VoiceCall™ simulated incoming-call screen.
 ///
-/// Strictly NOT a real phone call or VoIP/CallKit screen.
-/// Answering cancels any pending retry and plays cached audio (or on-device TTS
-/// fallback), and NEVER marks a medication as Taken automatically.
+/// Strictly NOT a real phone call or CallKit/PushKit screen.
+/// - Wakes Android lock screen safely while active (via `call_window` channel).
+/// - Loops bundled offline ringtone + repeating haptic pulse while ringing.
+/// - Enforces a real 45s ring timeout that triggers at most ONE +2 min retry.
+/// - Answering cancels pending retries, plays cached TTS / on-device TTS, and
+///   NEVER marks a medication as Taken automatically.
 class VoiceCallScreen extends ConsumerStatefulWidget {
-  const VoiceCallScreen({super.key, required this.reminderId});
+  const VoiceCallScreen({
+    super.key,
+    required this.reminderId,
+    this.initialAction,
+  });
 
   final String reminderId;
+  final String? initialAction;
 
   @override
   ConsumerState<VoiceCallScreen> createState() => _VoiceCallScreenState();
@@ -32,48 +51,114 @@ class VoiceCallScreen extends ConsumerStatefulWidget {
 
 class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     with SingleTickerProviderStateMixin {
+  static const MethodChannel _callWindowChannel =
+      MethodChannel('com.dosepal.dosepal/call_window');
+
   late final AnimationController _pulseCtrl;
+  late final VoiceAudioService _audioService;
+  StreamSubscription<VoicePlaybackStatus>? _playbackSub;
+
+  Timer? _ringCountdownTimer;
+  Timer? _hapticTimer;
   Timer? _durationTimer;
+  Timer? _autoCloseTimer;
+
+  _CallViewPhase _phase = _CallViewPhase.loading;
+  int _ringSecondsLeft = EnvConfig.voiceCallRingTimeoutSeconds;
   int _elapsedSeconds = 0;
-  bool _answered = false;
+  bool _ringMuted = false;
+  bool _revealPrivateDetails = false;
   bool _busy = false;
+  bool _isPlayingAudio = false;
+  double _volume = 1.0;
+
   VoiceReminder? _reminder;
   Medication? _medication;
   VoicePlaybackSource _playbackSource = VoicePlaybackSource.none;
   String? _audioNotice;
+  String? _statusHeadline;
+  String? _statusDetail;
+  Color _statusAccent = DosePalColors.successGreen;
+  IconData _statusIcon = Icons.check_circle_rounded;
 
   @override
   void initState() {
     super.initState();
+    _audioService = ref.read(voiceAudioServiceProvider);
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     )..repeat(reverse: true);
+
+    _playbackSub = _audioService.statusStream.listen((status) {
+      if (!mounted) return;
+      setState(() {
+        _isPlayingAudio = status.isPlaying;
+        if (status.errorMessage != null) {
+          _audioNotice = status.errorMessage;
+        }
+      });
+    });
+
+    unawaited(_setCallWakeFlags(true));
     Future.microtask(_loadReminder);
   }
 
   @override
   void dispose() {
-    _durationTimer?.cancel();
+    _cancelAllTimers();
+    _playbackSub?.cancel();
     _pulseCtrl.dispose();
-    ref.read(voiceAudioServiceProvider).stop();
+    unawaited(_audioService.stop());
+    unawaited(_setCallWakeFlags(false));
     super.dispose();
+  }
+
+  void _cancelAllTimers() {
+    _ringCountdownTimer?.cancel();
+    _hapticTimer?.cancel();
+    _durationTimer?.cancel();
+    _autoCloseTimer?.cancel();
+  }
+
+  Future<void> _setCallWakeFlags(bool enabled) async {
+    if (kIsWeb) return;
+    try {
+      await _callWindowChannel.invokeMethod<void>(
+        'setCallWakeFlags',
+        <String, dynamic>{'enabled': enabled},
+      );
+    } catch (_) {
+      // Safe no-op on platforms without the Android wake-window handler.
+    }
   }
 
   Future<void> _loadReminder() async {
     final user = ref.read(sessionProvider).user;
-    if (user == null) return;
+    if (user == null) {
+      if (mounted) setState(() => _phase = _CallViewPhase.missing);
+      return;
+    }
+
     final dao = ref.read(clinicalDaoProvider);
     final reminder = await dao.getVoiceReminder(widget.reminderId);
-    if (reminder == null) return;
-    final med = await dao.getMedication(user.uid, reminder.medicationId);
-    final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
+    if (reminder == null) {
+      if (mounted) setState(() => _phase = _CallViewPhase.missing);
+      return;
+    }
 
+    final med = await dao.getMedication(user.uid, reminder.medicationId);
+    final settings = ref.read(activeSettingsProvider).asData?.value;
+    final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
+    _volume = (settings?.voiceVolume ?? 1.0).clamp(0.2, 1.0);
+
+    // Include state in eventId so Attempt 2 retry (`retry_pending` -> `retry_ringing`)
+    // is never mistakenly ignored as a duplicate of Attempt 1.
     await dao.applyVoiceReminderEvent(
       uid: user.uid,
       reminderId: reminder.id,
       event: ReminderEventType.triggerAttempt,
-      eventId: 'ring_${reminder.id}_a${reminder.attemptNumber}',
+      eventId: 'ring_${reminder.id}_${reminder.state}_a${reminder.attemptNumber}',
       timestampUtc: DateTime.now().toUtc(),
       deviceId: devId,
       enqueueSync: user.isCloudAuthenticated,
@@ -82,8 +167,101 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     final refreshed = await dao.getVoiceReminder(widget.reminderId);
     if (!mounted) return;
     setState(() {
-      _reminder = refreshed;
+      _reminder = refreshed ?? reminder;
       _medication = med;
+    });
+
+    if (widget.initialAction == 'answer') {
+      await _answer();
+      return;
+    }
+    if (widget.initialAction == 'decline') {
+      await _decline();
+      return;
+    }
+
+    _beginRinging(vibrationEnabled: settings?.vibrationEnabled ?? true);
+  }
+
+  void _beginRinging({required bool vibrationEnabled}) {
+    _cancelAllTimers();
+    setState(() {
+      _phase = _CallViewPhase.ringing;
+      _ringSecondsLeft = EnvConfig.voiceCallRingTimeoutSeconds;
+    });
+
+    unawaited(_audioService.startRinging(volume: _ringMuted ? 0.0 : _volume));
+
+    if (vibrationEnabled) {
+      unawaited(HapticFeedback.heavyImpact());
+      _hapticTimer = Timer.periodic(const Duration(milliseconds: 1800), (_) {
+        if (mounted && _phase == _CallViewPhase.ringing) {
+          unawaited(HapticFeedback.heavyImpact());
+        }
+      });
+    }
+
+    _ringCountdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || _phase != _CallViewPhase.ringing) {
+        timer.cancel();
+        return;
+      }
+      if (_ringSecondsLeft <= 1) {
+        timer.cancel();
+        unawaited(_handleRingTimeout());
+      } else {
+        setState(() => _ringSecondsLeft--);
+      }
+    });
+  }
+
+  Future<void> _handleRingTimeout() async {
+    if (_busy || _phase != _CallViewPhase.ringing) return;
+    _ringCountdownTimer?.cancel();
+    _hapticTimer?.cancel();
+    await _audioService.stopRinging();
+
+    final user = ref.read(sessionProvider).user;
+    final rem = _reminder;
+    if (user == null || rem == null) return;
+
+    final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
+    final result = await ref.read(clinicalDaoProvider).applyVoiceReminderEvent(
+          uid: user.uid,
+          reminderId: rem.id,
+          event: ReminderEventType.timeoutUnanswered,
+          eventId: 'timeout_${rem.id}_a${rem.attemptNumber}_${const Uuid().v4()}',
+          timestampUtc: DateTime.now().toUtc(),
+          deviceId: devId,
+          enqueueSync: user.isCloudAuthenticated,
+        );
+
+    final settings = ref.read(activeSettingsProvider).asData?.value;
+    if (result.shouldScheduleRetryNotification &&
+        result.snapshot.retryScheduledUtc != null) {
+      await ref.read(reminderNotificationServiceProvider).scheduleRetryOnly(
+            reminderId: rem.id,
+            medicationId: rem.medicationId,
+            medicationName: _medication?.name ?? rem.medicationNameSnapshot ?? 'Medication',
+            timezoneId: rem.timezoneId,
+            retryScheduledUtc: result.snapshot.retryScheduledUtc!,
+            privacyMode: settings?.privacyMode ?? true,
+          );
+    }
+
+    final refreshed = await ref.read(clinicalDaoProvider).getVoiceReminder(rem.id);
+    if (!mounted) return;
+    setState(() {
+      _reminder = refreshed ?? rem;
+      _phase = _CallViewPhase.missed;
+      _statusHeadline = result.shouldScheduleRetryNotification
+          ? 'Missed Attempt 1 of 2'
+          : 'Reminder Unanswered (2 of 2)';
+      _statusDetail = result.shouldScheduleRetryNotification
+          ? 'DosePal will automatically ring one final time in 2 minutes. No dose was logged.'
+          : 'Both reminder attempts went unanswered. Open your schedule when ready to log an outcome.';
+      _statusAccent = DosePalColors.warningAmber;
+      _statusIcon = Icons.phone_missed_rounded;
     });
   }
 
@@ -91,14 +269,18 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     final user = ref.read(sessionProvider).user;
     final reminder = _reminder;
     if (user == null || reminder == null || _busy) return;
-    HapticFeedback.mediumImpact();
+
+    _ringCountdownTimer?.cancel();
+    _hapticTimer?.cancel();
+    await _audioService.stopRinging();
+    unawaited(HapticFeedback.mediumImpact());
     setState(() => _busy = true);
 
+    final notifSvc = ref.read(reminderNotificationServiceProvider);
+    await notifSvc.cancelActiveForReminder(reminder.id);
+    await notifSvc.cancelRetryForReminder(reminder.id);
+
     final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
-    // Cancel pending 2-minute retry immediately on Answer.
-    await ref
-        .read(reminderNotificationServiceProvider)
-        .cancelRetryForReminder(reminder.id);
     await ref.read(clinicalDaoProvider).applyVoiceReminderEvent(
           uid: user.uid,
           reminderId: reminder.id,
@@ -109,13 +291,20 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
           enqueueSync: user.isCloudAuthenticated,
         );
 
+    final refreshed =
+        await ref.read(clinicalDaoProvider).getVoiceReminder(reminder.id);
     _durationTimer?.cancel();
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _elapsedSeconds++);
+      if (mounted && _phase == _CallViewPhase.answered) {
+        setState(() => _elapsedSeconds++);
+      }
     });
 
+    if (!mounted) return;
     setState(() {
-      _answered = true;
+      _reminder = refreshed ?? reminder;
+      _phase = _CallViewPhase.answered;
+      _revealPrivateDetails = true;
       _busy = false;
     });
     await _playAudio();
@@ -127,7 +316,7 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     final med = _medication;
     final rem = _reminder;
     final firstName = (profile?.fullName ?? '').trim().split(' ').first;
-    final privacy = settings?.privacyMode ?? true;
+    final privacy = (settings?.privacyMode ?? true) && !_revealPrivateDetails;
 
     final script = med?.voiceScript ??
         VoiceScriptBuilder.buildScript(
@@ -139,29 +328,42 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
           privacyMode: privacy,
         );
 
-    final source = await ref.read(voiceAudioServiceProvider).playVoiceReminder(
-          script: script,
-          localCachePath: med?.localAudioCachePath,
-          speakingSpeed: settings?.speakingSpeed ?? 1.0,
-          volume: settings?.voiceVolume ?? 1.0,
-        );
+    final source = await _audioService.playVoiceReminder(
+      script: script,
+      localCachePath: med?.localAudioCachePath,
+      speakingSpeed: settings?.speakingSpeed ?? 1.0,
+      volume: _volume,
+    );
     if (!mounted) return;
     setState(() {
       _playbackSource = source;
       _audioNotice = switch (source) {
-        VoicePlaybackSource.cachedCloudAudio => 'Playing cached VoiceCall™ audio offline',
-        VoicePlaybackSource.onDeviceTtsFallback => 'Playing on-device TTS fallback',
-        VoicePlaybackSource.none => 'Audio unavailable — read your saved instructions below',
+        VoicePlaybackSource.cachedCloudAudio =>
+          'Playing cached VoiceCall™ audio offline',
+        VoicePlaybackSource.onDeviceTtsFallback =>
+          'Speaking confirmed instructions',
+        VoicePlaybackSource.none =>
+          'Audio unavailable — read your saved instructions below',
       };
     });
+  }
+
+  Future<void> _toggleMuteRing() async {
+    final next = !_ringMuted;
+    setState(() => _ringMuted = next);
+    await _audioService.setRingVolume(next ? 0.0 : _volume);
   }
 
   Future<void> _decline() async {
     final user = ref.read(sessionProvider).user;
     final reminder = _reminder;
     if (user == null || reminder == null || _busy) return;
+    _cancelAllTimers();
     setState(() => _busy = true);
-    await ref.read(voiceAudioServiceProvider).stop();
+    await _audioService.stop();
+
+    final notifSvc = ref.read(reminderNotificationServiceProvider);
+    await notifSvc.cancelActiveForReminder(reminder.id);
 
     final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
     final result = await ref.read(clinicalDaoProvider).applyVoiceReminderEvent(
@@ -174,24 +376,50 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
           enqueueSync: user.isCloudAuthenticated,
         );
 
-    if (mounted) {
-      final msg = result.shouldScheduleRetryNotification
-          ? 'Declined. One follow-up retry remains scheduled in 2 minutes (attempt 2 of 2).'
-          : 'Reminder closed. No medication intake was logged.';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      context.pop();
+    final settings = ref.read(activeSettingsProvider).asData?.value;
+    if (result.shouldScheduleRetryNotification &&
+        result.snapshot.retryScheduledUtc != null) {
+      await notifSvc.scheduleRetryOnly(
+        reminderId: reminder.id,
+        medicationId: reminder.medicationId,
+        medicationName:
+            _medication?.name ?? reminder.medicationNameSnapshot ?? 'Medication',
+        timezoneId: reminder.timezoneId,
+        retryScheduledUtc: result.snapshot.retryScheduledUtc!,
+        privacyMode: settings?.privacyMode ?? true,
+      );
+    } else {
+      await notifSvc.cancelRetryForReminder(reminder.id);
     }
+
+    if (!mounted) return;
+    _showConfirmedAndClose(
+      headline: result.shouldScheduleRetryNotification
+          ? 'Snoozed for 2 Minutes'
+          : 'Reminder Declined',
+      detail: result.shouldScheduleRetryNotification
+          ? 'One final follow-up call (2 of 2) is scheduled in 2 minutes. No dose was logged.'
+          : 'Call closed. No medication intake was logged.',
+      accent: result.shouldScheduleRetryNotification
+          ? DosePalColors.warningAmber
+          : DosePalColors.errorRed,
+      icon: result.shouldScheduleRetryNotification
+          ? Icons.snooze_rounded
+          : Icons.call_end_rounded,
+    );
   }
 
   Future<void> _recordOutcome(ReminderEventType event, String label) async {
     final user = ref.read(sessionProvider).user;
     final reminder = _reminder;
     if (user == null || reminder == null || _busy) return;
+    _cancelAllTimers();
     setState(() => _busy = true);
-    await ref.read(voiceAudioServiceProvider).stop();
-    await ref
-        .read(reminderNotificationServiceProvider)
-        .cancelRetryForReminder(reminder.id);
+    await _audioService.stop();
+    unawaited(HapticFeedback.mediumImpact());
+
+    final notifSvc = ref.read(reminderNotificationServiceProvider);
+    await notifSvc.cancelAllForReminder(reminder.id);
 
     final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
     await ref.read(clinicalDaoProvider).applyVoiceReminderEvent(
@@ -204,359 +432,682 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
           enqueueSync: user.isCloudAuthenticated,
         );
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Dose recorded as $label.')),
-      );
-      context.pop();
-    }
+    final color = switch (event) {
+      ReminderEventType.confirmTaken => DosePalColors.successGreen,
+      ReminderEventType.confirmNotTaken => DosePalColors.warningAmber,
+      _ => DosePalColors.cyan,
+    };
+    final icon = switch (event) {
+      ReminderEventType.confirmTaken => Icons.check_circle_rounded,
+      ReminderEventType.confirmNotTaken => Icons.cancel_rounded,
+      _ => Icons.skip_next_rounded,
+    };
+
+    if (!mounted) return;
+    _showConfirmedAndClose(
+      headline: 'Recorded as $label',
+      detail: 'Saved to your DosePal history and queued for cloud sync.',
+      accent: color,
+      icon: icon,
+    );
+  }
+
+  void _showConfirmedAndClose({
+    required String headline,
+    required String detail,
+    required Color accent,
+    required IconData icon,
+  }) {
+    setState(() {
+      _phase = _CallViewPhase.confirmed;
+      _statusHeadline = headline;
+      _statusDetail = detail;
+      _statusAccent = accent;
+      _statusIcon = icon;
+      _busy = false;
+    });
+    _autoCloseTimer?.cancel();
+    _autoCloseTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted && context.canPop()) {
+        context.pop();
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(activeSettingsProvider).asData?.value;
-    final privacy = settings?.privacyMode ?? true;
+    final privacyActive =
+        (settings?.privacyMode ?? true) && !_revealPrivateDetails;
     final theme = Theme.of(context);
     final rem = _reminder;
 
-    final displayName = privacy
+    final displayName = privacyActive
         ? 'Scheduled Medication'
         : (rem?.medicationNameSnapshot ?? _medication?.name ?? 'Medication');
-    final displayDose =
-        privacy ? 'Open instructions after answering' : (rem?.dosageSummarySnapshot ?? '');
+    final displayDose = privacyActive
+        ? 'Tap Reveal or Answer to view instructions'
+        : (rem?.dosageSummarySnapshot ?? '');
     final formattedDuration =
         '${(_elapsedSeconds ~/ 60).toString().padLeft(2, '0')}:${(_elapsedSeconds % 60).toString().padLeft(2, '0')}';
 
-    return Scaffold(
-      backgroundColor: DosePalColors.midnightNavy,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.asset(
-            'assets/images/dosepal_voicecall_bg.jpg',
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const DecoratedBox(
+    final canRemindLater = rem != null &&
+        rem.attemptNumber == 1 &&
+        rem.retryAllowed &&
+        !rem.retryUsed;
+
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _cancelAllTimers();
+          unawaited(_audioService.stop());
+        }
+      },
+      child: Scaffold(
+        backgroundColor: DosePalColors.midnightNavy,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.asset(
+              'assets/images/dosepal_voicecall_bg.jpg',
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      DosePalColors.midnightNavy,
+                      Color(0xFF0D2345),
+                      DosePalColors.deepBackground,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    DosePalColors.midnightNavy,
-                    Color(0xFF0D2345),
-                    DosePalColors.deepBackground,
+                    Color(0x99071426),
+                    Color(0xBD071426),
+                    Color(0xE0071426),
                   ],
                 ),
               ),
             ),
-          ),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color(0x88071426),
-                  Color(0xAA071426),
-                  Color(0xCC071426),
-                ],
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(DosePalSpacing.xl),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 460),
+                    child: _buildPhaseContent(
+                      context: context,
+                      theme: theme,
+                      rem: rem,
+                      displayName: displayName,
+                      displayDose: displayDose,
+                      formattedDuration: formattedDuration,
+                      privacyActive: privacyActive,
+                      canRemindLater: canRemindLater,
+                    ),
+                  ),
+                ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPhaseContent({
+    required BuildContext context,
+    required ThemeData theme,
+    required VoiceReminder? rem,
+    required String displayName,
+    required String displayDose,
+    required String formattedDuration,
+    required bool privacyActive,
+    required bool canRemindLater,
+  }) {
+    if (_phase == _CallViewPhase.loading) {
+      return const Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          DosePalLogo(size: 72),
+          SizedBox(height: DosePalSpacing.lg),
+          CircularProgressIndicator(color: DosePalColors.cyan),
+        ],
+      );
+    }
+
+    if (_phase == _CallViewPhase.missing) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(
+            Icons.event_busy_rounded,
+            size: 56,
+            color: DosePalColors.cyan,
           ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(DosePalSpacing.xl),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
+          const SizedBox(height: DosePalSpacing.md),
+          Text(
+            'Reminder not found',
+            style: theme.textTheme.headlineSmall?.copyWith(
+              color: DosePalColors.white,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'This reminder may have been removed or completed.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: DosePalColors.darkTextSecondary,
+            ),
+          ),
+          const SizedBox(height: DosePalSpacing.lg),
+          FilledButton(
+            onPressed: () => context.canPop() ? context.pop() : context.go('/'),
+            child: const Text('Return to DosePal'),
+          ),
+        ],
+      );
+    }
+
+    if (_phase == _CallViewPhase.confirmed || _phase == _CallViewPhase.missed) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 88,
+            height: 88,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _statusAccent.withValues(alpha: 0.18),
+              border: Border.all(color: _statusAccent, width: 2),
+            ),
+            child: Icon(_statusIcon, size: 44, color: _statusAccent),
+          ),
+          const SizedBox(height: DosePalSpacing.lg),
+          Text(
+            _statusHeadline ?? 'Completed',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              color: DosePalColors.white,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _statusDetail ?? '',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: DosePalColors.darkTextSecondary,
+            ),
+          ),
+          const SizedBox(height: DosePalSpacing.xl),
+          if (_phase == _CallViewPhase.missed) ...[
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: DosePalColors.successGreen,
+                foregroundColor: DosePalColors.white,
+              ),
+              onPressed: _busy ? null : _answer,
+              icon: const Icon(Icons.call_rounded),
+              label: const Text('Open Instructions Now'),
+            ),
+            const SizedBox(height: DosePalSpacing.sm),
+          ],
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: DosePalColors.white,
+              side: BorderSide(
+                color: DosePalColors.white.withValues(alpha: 0.35),
+              ),
+            ),
+            onPressed: () {
+              _autoCloseTimer?.cancel();
+              if (context.canPop()) {
+                context.pop();
+              } else {
+                context.go('/');
+              }
+            },
+            child: const Text('Done'),
+          ),
+        ],
+      );
+    }
+
+    // Ringing OR Answered full-screen call interface
+    final isRinging = _phase == _CallViewPhase.ringing;
+    final progress =
+        _ringSecondsLeft / EnvConfig.voiceCallRingTimeoutSeconds;
+
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        // Header status strip
+        Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (isRinging
+                            ? DosePalColors.cyan
+                            : DosePalColors.successGreen)
+                        .withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: (isRinging
+                              ? DosePalColors.cyan
+                              : DosePalColors.successGreen)
+                          .withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Icon(
+                        isRinging
+                            ? Icons.ring_volume_rounded
+                            : Icons.graphic_eq_rounded,
+                        size: 14,
+                        color: isRinging
+                            ? DosePalColors.cyan
+                            : DosePalColors.successGreen,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        isRinging
+                            ? 'INCOMING · ${_ringSecondsLeft}s'
+                            : 'CONNECTED · $formattedDuration',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: DosePalColors.white,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  'Attempt ${rem?.attemptNumber ?? 1} of 2',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: DosePalColors.darkTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'DosePal VoiceCall™ · Simulated medication reminder',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: DosePalColors.darkTextMuted,
+              ),
+            ),
+          ],
+        ),
+
+        // Center emblem + details + audio card
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: DosePalSpacing.md),
+            child: Column(
+              children: [
+                AnimatedBuilder(
+                  animation: _pulseCtrl,
+                  builder: (context, _) {
+                    final disabled = MediaQuery.disableAnimationsOf(context);
+                    final scale = (!isRinging || disabled)
+                        ? 1.0
+                        : 1.0 + (_pulseCtrl.value * 0.14);
+                    return SizedBox(
+                      width: 152,
+                      height: 152,
+                      child: Stack(
+                        alignment: Alignment.center,
                         children: [
-                          Text(
-                            'DosePal VoiceCall™',
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: DosePalColors.cyan,
+                          if (isRinging)
+                            Transform.scale(
+                              scale: scale + 0.1,
+                              child: Container(
+                                width: 124,
+                                height: 124,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: DosePalColors.cyan
+                                      .withValues(alpha: 0.12),
+                                ),
+                              ),
+                            ),
+                          SizedBox(
+                            width: 122,
+                            height: 122,
+                            child: CircularProgressIndicator(
+                              value: isRinging ? progress : 1.0,
+                              strokeWidth: 4,
+                              backgroundColor:
+                                  DosePalColors.white.withValues(alpha: 0.12),
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                isRinging
+                                    ? DosePalColors.cyan
+                                    : DosePalColors.successGreen,
+                              ),
                             ),
                           ),
-                          Text(
-                            'Attempt ${rem?.attemptNumber ?? 1} of 2',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: DosePalColors.darkTextSecondary,
-                            ),
-                          ),
+                          const DosePalLogo(size: 76),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Simulated medication reminder · Not a real phone call',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: DosePalColors.darkTextMuted,
-                        ),
-                      ),
-                    ],
+                    );
+                  },
+                ),
+                const SizedBox(height: DosePalSpacing.md),
+                Text(
+                  displayName,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: DosePalColors.white,
                   ),
-                  Column(
-                    children: [
-                      AnimatedBuilder(
-                        animation: _pulseCtrl,
-                        builder: (context, child) {
-                          final disabled = MediaQuery.disableAnimationsOf(context);
-                          final scale = disabled ? 1.0 : 1.0 + (_pulseCtrl.value * 0.14);
-                          return Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              Transform.scale(
-                                scale: scale + 0.16,
-                                child: Container(
-                                  width: 120,
-                                  height: 120,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: DosePalColors.cyan
-                                        .withValues(alpha: 0.10),
-                                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  displayDose,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: DosePalColors.darkTextSecondary,
+                  ),
+                ),
+                if (rem != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Scheduled ${DateFormat.jm().format(rem.scheduledUtc.toLocal())}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: DosePalColors.cyan,
+                    ),
+                  ),
+                ],
+                if (isRinging && privacyActive) ...[
+                  const SizedBox(height: DosePalSpacing.sm),
+                  TextButton.icon(
+                    onPressed: () =>
+                        setState(() => _revealPrivateDetails = true),
+                    icon: const Icon(
+                      Icons.visibility_outlined,
+                      size: 16,
+                      color: DosePalColors.cyan,
+                    ),
+                    label: const Text(
+                      'Reveal medication name',
+                      style: TextStyle(color: DosePalColors.cyan),
+                    ),
+                  ),
+                ],
+                if (!isRinging) ...[
+                  const SizedBox(height: DosePalSpacing.lg),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(DosePalSpacing.md),
+                    decoration: BoxDecoration(
+                      color: DosePalColors.darkSurfaceElevated
+                          .withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(
+                        DosePalSpacing.radiusLg,
+                      ),
+                      border: Border.all(color: DosePalColors.darkBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              _isPlayingAudio
+                                  ? Icons.graphic_eq_rounded
+                                  : Icons.volume_up_rounded,
+                              color: DosePalColors.cyan,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _audioNotice ?? 'Ready to speak instructions',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: DosePalColors.white,
                                 ),
                               ),
-                              Transform.scale(
-                                scale: scale,
-                                child: Container(
-                                  width: 98,
-                                  height: 98,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: DosePalColors.cyan
-                                          .withValues(alpha: 0.45),
-                                      width: 2,
+                            ),
+                            IconButton(
+                              tooltip: _isPlayingAudio ? 'Stop audio' : 'Replay',
+                              icon: Icon(
+                                _isPlayingAudio
+                                    ? Icons.stop_circle_outlined
+                                    : Icons.replay_rounded,
+                                color: DosePalColors.cyan,
+                              ),
+                              onPressed: _isPlayingAudio
+                                  ? () => unawaited(_audioService.stop())
+                                  : _playAudio,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        AnimatedBuilder(
+                          animation: _pulseCtrl,
+                          builder: (context, _) {
+                            final disabled =
+                                MediaQuery.disableAnimationsOf(context);
+                            const factors = [
+                              0.35,
+                              0.65,
+                              1.0,
+                              0.55,
+                              0.9,
+                              0.75,
+                              0.45,
+                              0.85,
+                              0.4,
+                            ];
+                            return SizedBox(
+                              height: 26,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: List.generate(factors.length, (i) {
+                                  final wave = (!_isPlayingAudio || disabled)
+                                      ? 0.25
+                                      : (((_pulseCtrl.value + i * 0.16) % 1.0)
+                                          .clamp(0.25, 1.0));
+                                  return Container(
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 3,
                                     ),
-                                  ),
-                                ),
+                                    width: 4,
+                                    height: (5 + (20 * factors[i] * wave))
+                                        .clamp(5.0, 26.0),
+                                    decoration: BoxDecoration(
+                                      color: _isPlayingAudio
+                                          ? (i.isEven
+                                              ? DosePalColors.cyan
+                                              : DosePalColors.electricBlue)
+                                          : DosePalColors.darkBorder,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  );
+                                }),
                               ),
-                              const DosePalLogo(size: 74),
-                            ],
-                          );
-                        },
-                      ),
-                      const SizedBox(height: DosePalSpacing.xl),
-                      Text(
-                        displayName,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          color: DosePalColors.white,
+                            );
+                          },
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        displayDose,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: DosePalColors.darkTextSecondary,
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.volume_down_rounded,
+                              size: 18,
+                              color: DosePalColors.darkTextSecondary,
+                            ),
+                            Expanded(
+                              child: Slider(
+                                value: _volume,
+                                min: 0.2,
+                                max: 1.0,
+                                onChanged: (v) {
+                                  setState(() => _volume = v);
+                                  unawaited(_audioService.setVoiceVolume(v));
+                                },
+                              ),
+                            ),
+                            const Icon(
+                              Icons.volume_up_rounded,
+                              size: 18,
+                              color: DosePalColors.darkTextSecondary,
+                            ),
+                          ],
                         ),
-                      ),
-                      if (rem != null) ...[
+                        const Divider(color: DosePalColors.darkBorder),
+                        const SizedBox(height: 6),
+                        Text(
+                          'CONFIRMED INSTRUCTIONS',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: DosePalColors.cyan,
+                            letterSpacing: 0.7,
+                          ),
+                        ),
                         const SizedBox(height: 4),
                         Text(
-                          'Scheduled ${DateFormat.jm().format(rem.scheduledUtc.toLocal())}'
-                          '${_answered ? ' · $formattedDuration' : ''}',
+                          rem?.instructionsSnapshot ??
+                              _medication?.instructions ??
+                              'Follow your prescribed instructions.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: DosePalColors.darkTextPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Answering never marks a medication as taken. Confirm your outcome below.',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: DosePalColors.cyan,
-                          ),
-                        ),
-                      ],
-                      if (_answered) ...[
-                        const SizedBox(height: DosePalSpacing.lg),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(DosePalSpacing.md),
-                          decoration: BoxDecoration(
-                            color: DosePalColors.darkSurfaceElevated,
-                            borderRadius: BorderRadius.circular(
-                              DosePalSpacing.radiusLg,
-                            ),
-                            border: Border.all(color: DosePalColors.darkBorder),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    _playbackSource == VoicePlaybackSource.none
-                                        ? Icons.volume_off_rounded
-                                        : Icons.graphic_eq_rounded,
-                                    color: DosePalColors.cyan,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _audioNotice ?? 'Ready to play reminder',
-                                      style: theme.textTheme.labelMedium
-                                          ?.copyWith(color: DosePalColors.white),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Replay voice reminder',
-                                    icon: const Icon(
-                                      Icons.replay_rounded,
-                                      color: DosePalColors.cyan,
-                                    ),
-                                    onPressed: _playAudio,
-                                  ),
-                                ],
-                              ),
-                              if (_playbackSource !=
-                                  VoicePlaybackSource.none) ...[
-                                const SizedBox(height: 10),
-                                AnimatedBuilder(
-                                  animation: _pulseCtrl,
-                                  builder: (context, _) {
-                                    final disabled =
-                                        MediaQuery.disableAnimationsOf(context);
-                                    const factors = [
-                                      0.35,
-                                      0.7,
-                                      1.0,
-                                      0.55,
-                                      0.9,
-                                      0.6,
-                                      0.4,
-                                    ];
-                                    return SizedBox(
-                                      height: 24,
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: List.generate(factors.length,
-                                            (i) {
-                                          final wave = disabled
-                                              ? 0.6
-                                              : (((_pulseCtrl.value + i * 0.18) %
-                                                      1.0)
-                                                  .clamp(0.2, 1.0));
-                                          return Container(
-                                            margin: const EdgeInsets.symmetric(
-                                              horizontal: 3,
-                                            ),
-                                            width: 4,
-                                            height: (6 +
-                                                    (18 * factors[i] * wave))
-                                                .clamp(5.0, 24.0),
-                                            decoration: BoxDecoration(
-                                              color: i.isEven
-                                                  ? DosePalColors.cyan
-                                                  : DosePalColors.electricBlue,
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                            ),
-                                          );
-                                        }),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                              const SizedBox(height: 8),
-                              Text(
-                                rem?.instructionsSnapshot ??
-                                    _medication?.instructions ??
-                                    'Follow your prescribed instructions.',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: DosePalColors.darkTextPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Answering does not mark your medication as taken. Choose an outcome below.',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: DosePalColors.darkTextMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (!_answered)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _CallCircleButton(
-                          color: DosePalColors.errorRed,
-                          icon: Icons.call_end_rounded,
-                          label: 'Decline',
-                          onPressed: _busy ? null : _decline,
-                        ),
-                        _CallCircleButton(
-                          color: DosePalColors.successGreen,
-                          icon: Icons.call_rounded,
-                          label: 'Answer',
-                          onPressed: _busy ? null : _answer,
-                        ),
-                      ],
-                    )
-                  else
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: DosePalColors.successGreen,
-                            foregroundColor: DosePalColors.white,
-                          ),
-                          onPressed: _busy
-                              ? null
-                              : () => _recordOutcome(
-                                    ReminderEventType.confirmTaken,
-                                    'Taken',
-                                  ),
-                          icon: const Icon(Icons.check_circle_outline_rounded),
-                          label: const Text('Mark as Taken'),
-                        ),
-                        const SizedBox(height: DosePalSpacing.xs),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: DosePalColors.white,
-                            side: BorderSide(
-                              color: DosePalColors.white.withValues(alpha: 0.3),
-                            ),
-                          ),
-                          onPressed: _busy
-                              ? null
-                              : () => _recordOutcome(
-                                    ReminderEventType.confirmNotTaken,
-                                    'Not Taken',
-                                  ),
-                          icon: const Icon(Icons.cancel_outlined),
-                          label: const Text('Not Taken'),
-                        ),
-                        const SizedBox(height: 4),
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _recordOutcome(
-                                    ReminderEventType.confirmSkipped,
-                                    'Skipped',
-                                  ),
-                          child: const Text(
-                            'Skip this dose',
-                            style: TextStyle(color: DosePalColors.darkTextSecondary),
+                            color: DosePalColors.darkTextMuted,
                           ),
                         ),
                       ],
                     ),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),
-        ),
-        ],
-      ),
+
+        // Bottom Controls
+        if (isRinging)
+          Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _CallCircleButton(
+                    color: DosePalColors.errorRed,
+                    icon: Icons.call_end_rounded,
+                    label: canRemindLater ? 'Snooze 2m' : 'Decline',
+                    size: 74,
+                    onPressed: _busy ? null : _decline,
+                  ),
+                  _CallCircleButton(
+                    color: _ringMuted
+                        ? DosePalColors.warningAmber
+                        : DosePalColors.darkSurfaceElevated,
+                    icon: _ringMuted
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    label: _ringMuted ? 'Unmute' : 'Silence',
+                    size: 56,
+                    bordered: true,
+                    onPressed: _busy ? null : _toggleMuteRing,
+                  ),
+                  _CallCircleButton(
+                    color: DosePalColors.successGreen,
+                    icon: Icons.call_rounded,
+                    label: 'Answer',
+                    size: 74,
+                    onPressed: _busy ? null : _answer,
+                  ),
+                ],
+              ),
+              const SizedBox(height: DosePalSpacing.xs),
+              Text(
+                _playbackSource == VoicePlaybackSource.none && _ringMuted
+                    ? 'Ringtone silenced — tap Answer to hear instructions'
+                    : (canRemindLater
+                        ? 'Declining schedules 1 final retry in 2 minutes'
+                        : 'Final reminder attempt (2 of 2)'),
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: DosePalColors.darkTextMuted,
+                ),
+              ),
+            ],
+          )
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: DosePalColors.successGreen,
+                  foregroundColor: DosePalColors.white,
+                  minimumSize: const Size.fromHeight(50),
+                ),
+                onPressed: _busy
+                    ? null
+                    : () => _recordOutcome(
+                          ReminderEventType.confirmTaken,
+                          'Taken',
+                        ),
+                icon: const Icon(Icons.check_circle_outline_rounded),
+                label: const Text('Mark as Taken'),
+              ),
+              const SizedBox(height: DosePalSpacing.xs),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: DosePalColors.white,
+                  side: BorderSide(
+                    color: DosePalColors.white.withValues(alpha: 0.3),
+                  ),
+                  minimumSize: const Size.fromHeight(46),
+                ),
+                onPressed: _busy
+                    ? null
+                    : () => _recordOutcome(
+                          ReminderEventType.confirmNotTaken,
+                          'Not Taken',
+                        ),
+                icon: const Icon(Icons.cancel_outlined, size: 18),
+                label: const Text('Not Taken'),
+              ),
+              const SizedBox(height: 2),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _recordOutcome(
+                          ReminderEventType.confirmSkipped,
+                          'Skipped',
+                        ),
+                child: const Text(
+                  'Skip this dose',
+                  style: TextStyle(color: DosePalColors.darkTextSecondary),
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -567,12 +1118,16 @@ class _CallCircleButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.size = 72,
+    this.bordered = false,
   });
 
   final Color color;
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
+  final double size;
+  final bool bordered;
 
   @override
   Widget build(BuildContext context) {
@@ -583,21 +1138,29 @@ class _CallCircleButton extends StatelessWidget {
           button: true,
           label: label,
           child: SizedBox(
-            width: 72,
-            height: 72,
+            width: size,
+            height: size,
             child: FloatingActionButton(
-              heroTag: label,
+              heroTag: 'voicecall_$label',
+              elevation: bordered ? 0 : 4,
               backgroundColor: color,
               foregroundColor: DosePalColors.white,
+              shape: CircleBorder(
+                side: bordered
+                    ? BorderSide(
+                        color: DosePalColors.white.withValues(alpha: 0.28),
+                      )
+                    : BorderSide.none,
+              ),
               onPressed: onPressed,
-              child: Icon(icon, size: 32),
+              child: Icon(icon, size: size >= 70 ? 32 : 24),
             ),
           ),
         ),
         const SizedBox(height: 8),
         Text(
           label,
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: DosePalColors.white,
               ),
         ),

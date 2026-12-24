@@ -249,6 +249,27 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> reauthenticate({String? currentPassword}) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw const AuthFailure('no-user', 'No signed-in account found.');
+    }
+    try {
+      if (currentPassword != null &&
+          currentPassword.isNotEmpty &&
+          user.email != null) {
+        final cred = EmailAuthProvider.credential(
+          email: user.email!,
+          password: currentPassword,
+        );
+        await user.reauthenticateWithCredential(cred);
+      }
+    } on FirebaseAuthException catch (e) {
+      throw _translate(e);
+    }
+  }
+
+  @override
   Future<void> deleteAccount({String? currentPassword}) async {
     final user = _auth.currentUser;
     if (user == null) return;

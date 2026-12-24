@@ -16,11 +16,13 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 
     // Workaround for AGP 9 with android.builtInKotlin=false:
-    // firebase_app_check 0.4.x and firebase_storage 13.x contain Kotlin sources
-    // but skip applying `kotlin-android` when agpMajor >= 9, assuming built-in
-    // Kotlin is enabled. Explicitly apply KGP (JVM 17) so their plugin classes
-    // compile for GeneratedPluginRegistrant.java.
-    if (project.name == "firebase_app_check" || project.name == "firebase_storage") {
+    // firebase_app_check 0.4.x, firebase_storage 13.x, and firebase_analytics
+    // 12.x contain Kotlin sources but skip applying `kotlin-android` when
+    // agpMajor >= 9, assuming built-in Kotlin is enabled. Explicitly apply KGP
+    // (JVM 17) so their plugin classes compile for GeneratedPluginRegistrant.java.
+    if (project.name == "firebase_app_check" ||
+        project.name == "firebase_storage" ||
+        project.name == "firebase_analytics") {
         pluginManager.withPlugin("com.android.library") {
             if (!pluginManager.hasPlugin("org.jetbrains.kotlin.android")) {
                 pluginManager.apply("org.jetbrains.kotlin.android")

@@ -1,12 +1,20 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
+import 'core/notifications/reminder_notification_service.dart';
 import 'core/providers/app_providers.dart';
 import 'core/router/app_router.dart';
+import 'core/router/app_routes.dart';
 import 'core/theme/dosepal_theme.dart';
+import 'features/voice_call/domain/reminder_state_machine.dart';
 
 /// Root DosePal application widget integrating Riverpod theme, accessibility
-/// text scaling, reduced-motion, lifecycle app-lock trigger, and GoRouter.
+/// text scaling, reduced-motion, lifecycle app-lock trigger, background
+/// VoiceCall™ notification routing, FCM registration, and GoRouter.
 class DosePalApp extends ConsumerStatefulWidget {
   const DosePalApp({super.key, this.useGoogleFonts = true});
 
@@ -18,10 +26,108 @@ class DosePalApp extends ConsumerStatefulWidget {
 
 class _DosePalAppState extends ConsumerState<DosePalApp>
     with WidgetsBindingObserver {
+  bool _notificationsBootstrapped = false;
+  String? _fcmRegisteredUid;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Future.microtask(_initLocalNotifications);
+  }
+
+  Future<void> _initLocalNotifications() async {
+    if (_notificationsBootstrapped || kIsWeb) return;
+    _notificationsBootstrapped = true;
+    final svc = ref.read(reminderNotificationServiceProvider);
+    svc.onNotificationTap = (payload, actionId) {
+      unawaited(_handleNotificationPayload(payload, actionId));
+    };
+    await svc.initialize();
+  }
+
+  Future<void> _handleNotificationPayload(
+    String payload,
+    String? actionId,
+  ) async {
+    final parts = payload.split('|');
+    if (parts.isEmpty || parts.first.trim().isEmpty) return;
+    final reminderId = parts.first.trim();
+    final medId = parts.length >= 3 ? parts[2].trim() : null;
+
+    // Ensure a local VoiceReminder row exists for pre-scheduled occurrences.
+    final user = ref.read(sessionProvider).user;
+    if (user != null && medId != null && medId.isNotEmpty) {
+      final dao = ref.read(clinicalDaoProvider);
+      final existing = await dao.getVoiceReminder(reminderId);
+      if (existing == null) {
+        final med = await dao.getMedication(user.uid, medId);
+        if (med != null) {
+          final settings = await ref.read(dosePalDaoProvider).getSettings(user.uid);
+          final parsed = _parseScheduledFromReminderId(reminderId);
+          await dao.createOrLoadVoiceReminder(
+            uid: user.uid,
+            medication: med,
+            scheduleId: parsed.$1 ?? 'manual_${med.id}',
+            scheduledUtc: parsed.$2 ?? DateTime.now().toUtc(),
+            timezoneId: 'UTC',
+            retryAllowed: settings?.retryNotificationEnabled ?? true,
+          );
+        }
+      }
+
+      if (actionId == ReminderNotificationActions.actionDecline) {
+        final dev = await ref.read(deviceIdentityServiceProvider).getDeviceId();
+        final rem = await dao.getVoiceReminder(reminderId);
+        if (rem != null) {
+          final result = await dao.applyVoiceReminderEvent(
+            uid: user.uid,
+            reminderId: rem.id,
+            event: ReminderEventType.decline,
+            eventId: 'notif_decline_${const Uuid().v4()}',
+            timestampUtc: DateTime.now().toUtc(),
+            channel: 'notification_action',
+            deviceId: dev,
+            enqueueSync: user.isCloudAuthenticated,
+          );
+          if (result.shouldScheduleRetryNotification &&
+              result.snapshot.retryScheduledUtc != null) {
+            final med = await dao.getMedication(user.uid, rem.medicationId);
+            final settings =
+                await ref.read(dosePalDaoProvider).getSettings(user.uid);
+            await ref
+                .read(reminderNotificationServiceProvider)
+                .scheduleRetryOnly(
+                  reminderId: rem.id,
+                  medicationId: rem.medicationId,
+                  medicationName: med?.name ?? 'Medication',
+                  timezoneId: rem.timezoneId,
+                  retryScheduledUtc: result.snapshot.retryScheduledUtc!,
+                  privacyMode: settings?.privacyMode ?? true,
+                );
+          }
+          return;
+        }
+      }
+    }
+
+    final query = actionId == ReminderNotificationActions.actionAnswer
+        ? '?action=answer'
+        : '';
+    ref
+        .read(pendingReminderRouteProvider.notifier)
+        .setPending('${AppRoutes.voiceCall}/$reminderId$query');
+  }
+
+  (String?, DateTime?) _parseScheduledFromReminderId(String reminderId) {
+    // Format: vr_<scheduleId>_<epochMillis>
+    if (!reminderId.startsWith('vr_')) return (null, null);
+    final idx = reminderId.lastIndexOf('_');
+    if (idx <= 3) return (null, null);
+    final schedId = reminderId.substring(3, idx);
+    final millis = int.tryParse(reminderId.substring(idx + 1));
+    if (millis == null) return (schedId, null);
+    return (schedId, DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true));
   }
 
   @override
@@ -34,12 +140,71 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       ref.read(appLockStateProvider.notifier).lockIfEnabled();
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(rescheduleAllUpcomingReminders(ref));
     }
+  }
+
+  void _maybeOpenPendingReminder() {
+    final route = ref.read(pendingReminderRouteProvider);
+    if (route == null || route.isEmpty) return;
+
+    final session = ref.read(sessionProvider);
+    final lock = ref.read(appLockStateProvider);
+    final profile = ref.read(activeProfileProvider).asData?.value;
+    if (!session.isSignedIn || lock.isLocked) return;
+    if (session.user!.isCloudAuthenticated && !session.user!.emailVerified) {
+      return;
+    }
+    if (profile == null || !profile.onboardingCompleted) return;
+
+    ref.read(pendingReminderRouteProvider.notifier).clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(routerProvider).push(route);
+      }
+    });
+  }
+
+  Future<void> _ensurePushInitializedForUser(String uid) async {
+    if (_fcmRegisteredUid == uid) return;
+    _fcmRegisteredUid = uid;
+    final push = ref.read(pushNotificationServiceProvider);
+    push.onOpenRoute = (route) {
+      ref.read(pendingReminderRouteProvider.notifier).setPending(route);
+    };
+    final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
+    await push.initializeForUser(uid: uid, deviceId: devId);
   }
 
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    // Keep offline-first auto-sync active across all authenticated screens.
+    ref.watch(syncStatusProvider);
+
+    final session = ref.watch(sessionProvider);
+    final bootstrap = ref.watch(firebaseBootstrapStateProvider);
+    final user = session.user;
+    if (user != null && user.isCloudAuthenticated && bootstrap.isReady) {
+      Future.microtask(() => _ensurePushInitializedForUser(user.uid));
+    } else if (user == null) {
+      _fcmRegisteredUid = null;
+    }
+
+    // Keep the rolling 72-hour native alarm window in sync automatically.
+    ref.listen(medicationsProvider, (_, _) {
+      unawaited(rescheduleAllUpcomingReminders(ref));
+    });
+    ref.listen(schedulesProvider, (_, _) {
+      unawaited(rescheduleAllUpcomingReminders(ref));
+    });
+
+    // Deliver any cold-launch or background-tap VoiceCall™ route once ready.
+    ref.listen(pendingReminderRouteProvider, (_, _) => _maybeOpenPendingReminder());
+    ref.listen(appLockStateProvider, (_, _) => _maybeOpenPendingReminder());
+    ref.listen(activeProfileProvider, (_, _) => _maybeOpenPendingReminder());
+
     final settings = ref.watch(activeSettingsProvider).asData?.value;
     final themeMode = ref.watch(themeModeProvider);
     final highContrast = settings?.highContrast ?? false;

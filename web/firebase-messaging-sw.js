@@ -7,6 +7,7 @@ importScripts("https://www.gstatic.com/firebasejs/11.0.0/firebase-messaging-comp
 firebase.initializeApp({
   apiKey: "AIzaSyBTqTYBe4cESppXdfr1m4KqgAPEsD5ytL4",
   authDomain: "dosepal-d7821.firebaseapp.com",
+  databaseURL: "https://dosepal-d7821-default-rtdb.firebaseio.com",
   projectId: "dosepal-d7821",
   storageBucket: "dosepal-d7821.firebasestorage.app",
   messagingSenderId: "709104818064",
@@ -28,8 +29,11 @@ messaging.onBackgroundMessage((payload) => {
     icon: "/icons/Icon-192.png",
     badge: "/icons/Icon-192.png",
     tag: payload?.data?.reminderId || "dosepal-reminder",
+    requireInteraction: true,
+    vibrate: [500, 300, 500, 300, 500],
     data: { route },
     actions: [
+      { action: "answer", title: "Answer Call" },
       { action: "open", title: "Open DosePal" },
     ],
   });
@@ -37,7 +41,11 @@ messaging.onBackgroundMessage((payload) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetRoute = event.notification?.data?.route || "/";
+  const baseRoute = event.notification?.data?.route || "/";
+  const targetRoute =
+    event.action === "answer" && baseRoute.startsWith("/voice-call/")
+      ? `${baseRoute}?action=answer`
+      : baseRoute;
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const client of list) {

@@ -1,11 +1,115 @@
 rules_version = '2';
 
-// DosePal Cloud Firestore Security Rules
-// Designed around least-privilege ownership, explicit caregiver scoping,
-// immutable audit logs, and strict field validation.
-// Aligns with NDPA and healthcare data-minimization principles.
+// ===============================================================
+// Assumed Data Model — DosePal (dosepal-d7821)
+// ===============================================================
+//
+// Least-privilege ownership, granular caregiver scopes, server-enforced
+// admin role verification, immutable audit trails, and strict validation.
+// Designed for privacy-by-design alignment (including NDPA principles).
+//
+// Note on timestamps:
+//   - Security-critical and queried timestamps (adminAuditLogs.timestamp,
+//     users/{uid}/auditLogs.timestamp, doseLogs.eventTimestamp,
+//     voiceReminders.scheduledUtc, voiceReminders.retryScheduledUtc,
+//     caregiverAccess.revokedAt, appConfig.updatedAt,
+//     systemAnnouncements.createdAt/updatedAt) require Firestore `timestamp`.
+//   - Offline-synced Drift metadata fields currently serialized with
+//     `DateTime.toIso8601String()` accept either `timestamp` or a validated
+//     ISO-8601 string (<= 40 chars).
+//
+// Note on offline-first subcollections:
+//   - Parent `/users/{uid}` existence checks are intentionally omitted on
+//     subcollection writes so out-of-order Drift outbox syncs never deadlock.
+//
+// Top-Level Collections:
+//
+// Collection: /admins/{adminUid}
+//   Server/Console bootstrap allowlist (read-only for self/admins; write: false).
+//   Fields:
+//     - role: string (optional, e.g., 'admin')
+//     - active: bool (optional; if present and == false, disables doc-based admin)
+//
+// Collection: /appConfig/{configId}
+//   Global runtime configuration (read: signed-in; create/update: admin; delete: false).
+//   Fields:
+//     - maintenanceMode: bool (optional)
+//     - supportEmail: string | null (optional, <= 160)
+//     - minAppVersion: string | null (optional, <= 32)
+//     - announcementBanner: string | null (optional, <= 500)
+//     - updatedBy: string | null (optional, <= 128; matches caller when set/changed)
+//     - updatedAt: timestamp | null (optional)
+//
+// Collection: /systemAnnouncements/{announcementId}
+//   Platform notices (read: signed-in; create/update/delete: admin).
+//   Fields:
+//     - title: string (required, 1..120)
+//     - body: string (required, 1..1000)
+//     - severity: string (required, 'info'|'warning'|'critical')
+//     - active: bool (required)
+//     - createdBy: string | null (optional, <= 128, immutable on update)
+//     - updatedBy: string | null (optional, <= 128; matches caller when set/changed)
+//     - createdAt: timestamp | null (optional, immutable on update)
+//     - updatedAt: timestamp | null (optional)
+//
+// Collection: /adminAuditLogs/{logId}
+//   Append-only admin audit trail (read/create: admin; update/delete: false).
+//   Fields:
+//     - action: string (required, 1..100)
+//     - adminUid: string (required, == request.auth.uid)
+//     - timestamp: timestamp (required)
+//     - detail: string | null (optional, <= 1000)
+//
+// Collection-Group Reads (admin ONLY — sensitive health records EXCLUDED):
+//   - medications, schedules, voiceReminders, doseLogs, caregiverAccess, inventory
+//   - NEVER exposed: healthConditions, allergies, vitalRecords, refillEvents,
+//     notificationPreferences, fcmTokens
+//
+// Collection: /users/{uid}
+//   User profile (read: owner, admin, or caregiver 'profile_summary'; write: owner).
+//   Note: Contains PII (email, DOB, emergency contact). Consider splitting
+//   non-PII summary fields into a separate collection for stricter separation.
+//   Fields:
+//     - uid: string (required, == path uid, immutable if present on update)
+//     - fullName: string (required, 1..120)
+//     - email: string | null (optional, <= 160)
+//     - dateOfBirthIso: string | null (optional, <= 32)
+//     - ageRange: string | null (optional, <= 32)
+//     - preferredLanguage: string | null (optional, <= 16)
+//     - timezone: string | null (optional, <= 64)
+//     - emergencyContactName: string | null (optional, <= 120)
+//     - emergencyContactPhone: string | null (optional, <= 40)
+//     - healthcareProvider: string | null (optional, <= 160)
+//     - pharmacyDetails: string | null (optional, <= 250)
+//     - onboardingCompleted: bool | null (optional)
+//     - createdAt: timestamp | ISO string | null (optional, immutable if present on update)
+//     - updatedAt: timestamp | ISO string | null (optional)
+//     - clientMutationId: string | null (optional, <= 128)
+//     - clientUpdatedAt: timestamp | null (optional)
+//
+// Subcollections under /users/{uid}:
+//   - medications/{medicationId}        [includes isFavourite, archivedAt, createdAt]
+//   - schedules/{scheduleId}            [includes createdAt]
+//   - voiceReminders/{reminderId}
+//   - doseLogs/{logId}
+//   - healthConditions/{conditionId}    [STRICTLY PRIVATE — NO admin read]
+//   - allergies/{allergyId}             [STRICTLY PRIVATE — NO admin read]
+//   - vitalRecords/{vitalId}            [STRICTLY PRIVATE — NO admin read]
+//   - inventory/{itemId}                [includes initialQuantity, purchaseDate, expiryDate, pharmacyNotes]
+//   - refillEvents/{eventId}            [append-only/deletable; NO admin read]
+//   - notificationPreferences/{settingsId}
+//   - fcmTokens/{tokenId}
+//   - caregiverAccess/{caregiverId}
+//   - auditLogs/{logId}                 [append-only]
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
 
     function isSignedIn() {
       return request.auth != null;
@@ -15,149 +119,959 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // Checks an approved, non-revoked caregiver grant for the signed-in caller.
-    // The document ID in caregiverAccess is deterministically keyed by caregiver UID
-    // once accepted by the medication owner.
-    function hasCaregiverPermission(ownerUid, scope) {
+    // Must only be called when isSignedIn() is true.
+    function isActiveAdminDoc() {
+      let adminPath = /databases/$(database)/documents/admins/$(request.auth.uid);
+      return exists(adminPath)
+        && (!('active' in get(adminPath).data) || get(adminPath).data.active != false);
+    }
+
+    // Admin access requires either an Auth custom claim `admin: true`
+    // OR an existing, non-deactivated /admins/{uid} document created via
+    // Firebase Console / Admin SDK. Clients can NEVER write to /admins/{uid}.
+    function isAdmin() {
+      return isSignedIn() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true)
+        || isActiveAdminDoc()
+      );
+    }
+
+    // Must only be called when isSignedIn() is true.
+    function hasActiveCaregiverGrant(ownerUid, scope) {
       let grantPath = /databases/$(database)/documents/users/$(ownerUid)/caregiverAccess/$(request.auth.uid);
-      return isSignedIn()
-        && exists(grantPath)
+      return exists(grantPath)
+        && ('status' in get(grantPath).data)
         && get(grantPath).data.status == 'approved'
-        && get(grantPath).data.revokedAt == null
+        && (!('revokedAt' in get(grantPath).data) || get(grantPath).data.revokedAt == null)
+        && ('permissions' in get(grantPath).data)
+        && (get(grantPath).data.permissions is list)
         && (scope in get(grantPath).data.permissions);
     }
 
-    function isValidTimestampOrNull(field) {
-      return field == null || field is timestamp;
+    // Checks an approved, non-revoked caregiver grant for the signed-in caller.
+    function hasCaregiverPermission(ownerUid, scope) {
+      return isSignedIn() && hasActiveCaregiverGrant(ownerUid, scope);
+    }
+
+    function hasOnlyAllowedFields(data, allowed) {
+      return data.keys().hasOnly(allowed);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Protects a field against modification or removal once set, while allowing
+    // initialization if a legacy document previously lacked the field.
+    function isFieldUnchangedIfPresent(field) {
+      return !(field in resource.data)
+        || ((field in request.resource.data)
+            && request.resource.data[field] == resource.data[field]);
     }
 
     function isNonEmptyString(value, maxLen) {
       return value is string && value.size() > 0 && value.size() <= maxLen;
     }
 
-    function isOptionalString(data, key, maxLen) {
-      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    function isRequiredString(data, key, maxLen) {
+      return (key in data) && data[key] is string && data[key].size() <= maxLen;
     }
 
-    // Default deny for everything outside /users/{uid}
+    function isRequiredNonEmptyString(data, key, maxLen) {
+      return (key in data) && isNonEmptyString(data[key], maxLen);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isOptionalTimestamp(data, key) {
+      return !(key in data) || data[key] == null || data[key] is timestamp;
+    }
+
+    function isIsoDateString(value) {
+      return value is string
+        && value.size() <= 40
+        && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})?$');
+    }
+
+    function isOptionalTimestampOrIso(data, key) {
+      return !(key in data)
+        || data[key] == null
+        || data[key] is timestamp
+        || isIsoDateString(data[key]);
+    }
+
+    function isOptionalBoundedInt(data, key, minVal, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptionalBoundedNumber(data, key, minVal, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptionalPositiveBoundedNumber(data, key, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is number && data[key] > 0 && data[key] <= maxVal);
+    }
+
+    function isOptionalScopedPath(data, key, ownerUid, maxLen) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is string
+            && data[key].size() <= maxLen
+            && data[key].matches('^users/' + ownerUid + '/.*')
+            && !data[key].matches('.*[.][.].*')
+            && !data[key].matches('.*\\\\.*'));
+    }
+
+    function isDoseStatusValue(value) {
+      return value in [
+        'taken',
+        'notTaken',
+        'skipped',
+        'missedReminder',
+        'pendingConfirmation',
+        'recordedManually',
+        'late'
+      ];
+    }
+
+    function isValidCaregiverPermissions(perms) {
+      return perms is list
+        && perms.size() <= 10
+        && perms.hasOnly([
+          'profile_summary',
+          'view_missed_alerts',
+          'view_medications',
+          'view_schedules',
+          'view_adherence',
+          'view_inventory',
+          'view_health_profile',
+          'manage_medications'
+        ]);
+    }
+
+    function isUpdatedByCallerOnCreate(data) {
+      return !('updatedBy' in data)
+        || data.updatedBy == null
+        || data.updatedBy == request.auth.uid;
+    }
+
+    function isUpdatedByCallerIfChanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedBy'])
+        || !('updatedBy' in request.resource.data)
+        || request.resource.data.updatedBy == null
+        || request.resource.data.updatedBy == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidAppConfig(data) {
+      return hasOnlyAllowedFields(data, [
+          'maintenanceMode',
+          'supportEmail',
+          'minAppVersion',
+          'announcementBanner',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isOptionalBool(data, 'maintenanceMode')
+        && isOptionalString(data, 'supportEmail', 160)
+        && isOptionalString(data, 'minAppVersion', 32)
+        && isOptionalString(data, 'announcementBanner', 500)
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSystemAnnouncement(data) {
+      return hasOnlyAllowedFields(data, [
+          'title',
+          'body',
+          'severity',
+          'active',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isRequiredNonEmptyString(data, 'title', 120)
+        && isRequiredNonEmptyString(data, 'body', 1000)
+        && ('severity' in data)
+        && data.severity in ['info', 'warning', 'critical']
+        && ('active' in data)
+        && data.active is bool
+        && isOptionalString(data, 'createdBy', 128)
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidAdminAuditLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'action',
+          'adminUid',
+          'timestamp',
+          'detail'
+        ])
+        && isRequiredNonEmptyString(data, 'action', 100)
+        && ('adminUid' in data)
+        && data.adminUid == request.auth.uid
+        && ('timestamp' in data)
+        && data.timestamp is timestamp
+        && isOptionalString(data, 'detail', 1000);
+    }
+
+    function isValidUserProfile(data, uid) {
+      return hasOnlyAllowedFields(data, [
+          'uid',
+          'email',
+          'fullName',
+          'dateOfBirthIso',
+          'ageRange',
+          'preferredLanguage',
+          'timezone',
+          'emergencyContactName',
+          'emergencyContactPhone',
+          'healthcareProvider',
+          'pharmacyDetails',
+          'onboardingCompleted',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && ('uid' in data)
+        && data.uid == uid
+        && isRequiredNonEmptyString(data, 'fullName', 120)
+        && isOptionalString(data, 'email', 160)
+        && isOptionalString(data, 'dateOfBirthIso', 32)
+        && isOptionalString(data, 'ageRange', 32)
+        && isOptionalString(data, 'preferredLanguage', 16)
+        && isOptionalString(data, 'timezone', 64)
+        && isOptionalString(data, 'emergencyContactName', 120)
+        && isOptionalString(data, 'emergencyContactPhone', 40)
+        && isOptionalString(data, 'healthcareProvider', 160)
+        && isOptionalString(data, 'pharmacyDetails', 250)
+        && isOptionalBool(data, 'onboardingCompleted')
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidMedication(data, ownerUid) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'name',
+          'brandName',
+          'genericName',
+          'category',
+          'dosage',
+          'dosageUnit',
+          'form',
+          'route',
+          'instructions',
+          'voiceScript',
+          'audioContentHash',
+          'audioVersion',
+          'audioStoragePath',
+          'audioGeneratedAt',
+          'status',
+          'isOngoing',
+          'isFavourite',
+          'voiceCallEnabled',
+          'clinician',
+          'pharmacy',
+          'notes',
+          'startDate',
+          'endDate',
+          'archivedAt',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isRequiredNonEmptyString(data, 'name', 160)
+        && isOptionalString(data, 'brandName', 160)
+        && isOptionalString(data, 'genericName', 160)
+        && isOptionalString(data, 'category', 80)
+        && isRequiredNonEmptyString(data, 'dosage', 40)
+        && isOptionalString(data, 'dosageUnit', 32)
+        && isOptionalString(data, 'form', 48)
+        && isOptionalString(data, 'route', 48)
+        && isRequiredString(data, 'instructions', 1000)
+        && isOptionalString(data, 'voiceScript', 1500)
+        && isOptionalString(data, 'audioContentHash', 128)
+        && isOptionalBoundedInt(data, 'audioVersion', 0, 1000000)
+        && isOptionalScopedPath(data, 'audioStoragePath', ownerUid, 512)
+        && isOptionalTimestamp(data, 'audioGeneratedAt')
+        && (!('status' in data) || data.status == null
+            || data.status in ['active', 'paused', 'completed', 'archived'])
+        && isOptionalBool(data, 'isOngoing')
+        && isOptionalBool(data, 'isFavourite')
+        && isOptionalBool(data, 'voiceCallEnabled')
+        && isOptionalString(data, 'clinician', 160)
+        && isOptionalString(data, 'pharmacy', 160)
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalTimestampOrIso(data, 'startDate')
+        && isOptionalTimestampOrIso(data, 'endDate')
+        && isOptionalTimestampOrIso(data, 'archivedAt')
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidSchedule(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'scheduleType',
+          'scheduledTimesJson',
+          'weekdaysJson',
+          'intervalHours',
+          'dayOfMonth',
+          'oneTimeDateUtc',
+          'timezoneId',
+          'isPaused',
+          'nextOccurrenceUtc',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isOptionalString(data, 'medicationId', 128)
+        && (!('scheduleType' in data) || data.scheduleType == null
+            || data.scheduleType in [
+              'once_daily',
+              'twice_daily',
+              'three_times_daily',
+              'four_times_daily',
+              'specific_times',
+              'selected_weekdays',
+              'every_hours',
+              'weekly',
+              'monthly',
+              'custom',
+              'one_time'
+            ])
+        && isOptionalString(data, 'scheduledTimesJson', 2000)
+        && isOptionalString(data, 'weekdaysJson', 200)
+        && isOptionalBoundedInt(data, 'intervalHours', 1, 8760)
+        && isOptionalBoundedInt(data, 'dayOfMonth', 1, 31)
+        && isOptionalTimestampOrIso(data, 'oneTimeDateUtc')
+        && isOptionalString(data, 'timezoneId', 64)
+        && isOptionalBool(data, 'isPaused')
+        && isOptionalTimestampOrIso(data, 'nextOccurrenceUtc')
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidVoiceReminder(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'scheduleId',
+          'scheduledUtc',
+          'timezoneId',
+          'state',
+          'attemptNumber',
+          'retryAllowed',
+          'retryUsed',
+          'retryScheduledUtc',
+          'retryDispatchedAt',
+          'answeredAtUtc',
+          'declinedAtUtc',
+          'closedAtUtc',
+          'finalOutcome',
+          'ownerDeviceId',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 160)
+        && isOptionalString(data, 'medicationId', 128)
+        && isOptionalString(data, 'scheduleId', 128)
+        && isOptionalTimestamp(data, 'scheduledUtc')
+        && isOptionalString(data, 'timezoneId', 64)
+        && (!('state' in data) || data.state == null
+            || data.state in [
+              'scheduled',
+              'ringing',
+              'acknowledged',
+              'declined',
+              'unanswered',
+              'retry_pending',
+              'retry_ringing',
+              'completed',
+              'cancelled'
+            ])
+        && isOptionalBoundedInt(data, 'attemptNumber', 1, 2)
+        && isOptionalBool(data, 'retryAllowed')
+        && isOptionalBool(data, 'retryUsed')
+        && isOptionalTimestamp(data, 'retryScheduledUtc')
+        && isOptionalTimestamp(data, 'retryDispatchedAt')
+        && isOptionalTimestampOrIso(data, 'answeredAtUtc')
+        && isOptionalTimestampOrIso(data, 'declinedAtUtc')
+        && isOptionalTimestampOrIso(data, 'closedAtUtc')
+        && isOptionalString(data, 'finalOutcome', 64)
+        && isOptionalString(data, 'ownerDeviceId', 128)
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    // Enforces monotonic attemptNumber (never decreases, max 2) and latches
+    // retryUsed once true so clients cannot reset the 2-attempt cycle.
+    function isValidVoiceReminderMonotonicUpdate() {
+      let attemptOk = !('attemptNumber' in resource.data)
+        || !(resource.data.attemptNumber is int)
+        || (('attemptNumber' in request.resource.data)
+            && request.resource.data.attemptNumber is int
+            && request.resource.data.attemptNumber >= resource.data.attemptNumber);
+      let retryOk = !('retryUsed' in resource.data)
+        || resource.data.retryUsed != true
+        || (('retryUsed' in request.resource.data)
+            && request.resource.data.retryUsed == true);
+      return attemptOk && retryOk;
+    }
+
+    function isValidDoseLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'scheduleId',
+          'reminderId',
+          'deviceId',
+          'status',
+          'notes',
+          'scheduledForUtc',
+          'eventTimestamp',
+          'isCorrected',
+          'correctedFromStatus',
+          'correctionReason',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isOptionalString(data, 'medicationId', 128)
+        && isOptionalString(data, 'scheduleId', 128)
+        && isOptionalString(data, 'reminderId', 160)
+        && isOptionalString(data, 'deviceId', 128)
+        && ('status' in data)
+        && isDoseStatusValue(data.status)
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalTimestamp(data, 'scheduledForUtc')
+        && ('eventTimestamp' in data)
+        && data.eventTimestamp is timestamp
+        && isOptionalBool(data, 'isCorrected')
+        && (!('correctedFromStatus' in data) || data.correctedFromStatus == null
+            || isDoseStatusValue(data.correctedFromStatus))
+        && isOptionalString(data, 'correctionReason', 500)
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidHealthCondition(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'name',
+          'notes',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isRequiredNonEmptyString(data, 'name', 120)
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidAllergy(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'substance',
+          'reactionNotes',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isRequiredNonEmptyString(data, 'substance', 120)
+        && isOptionalString(data, 'reactionNotes', 1000)
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidVitalRecord(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'type',
+          'primaryValue',
+          'secondaryValue',
+          'unit',
+          'notes',
+          'recordedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && ('type' in data)
+        && data.type in ['blood_pressure', 'blood_glucose', 'weight']
+        && ('primaryValue' in data)
+        && data.primaryValue is number
+        && data.primaryValue >= 0
+        && data.primaryValue <= 10000
+        && isOptionalBoundedNumber(data, 'secondaryValue', 0, 10000)
+        && isOptionalString(data, 'unit', 24)
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalTimestampOrIso(data, 'recordedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidInventoryItem(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'initialQuantity',
+          'currentQuantity',
+          'unitsPerDose',
+          'lowStockThreshold',
+          'unitLabel',
+          'purchaseDate',
+          'expiryDate',
+          'pharmacyNotes',
+          'lastRefilledAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isOptionalString(data, 'medicationId', 128)
+        && isOptionalBoundedNumber(data, 'initialQuantity', 0, 1000000)
+        && ('currentQuantity' in data)
+        && data.currentQuantity is number
+        && data.currentQuantity >= 0
+        && data.currentQuantity <= 1000000
+        && isOptionalPositiveBoundedNumber(data, 'unitsPerDose', 10000)
+        && isOptionalBoundedNumber(data, 'lowStockThreshold', 0, 1000000)
+        && isOptionalString(data, 'unitLabel', 48)
+        && isOptionalTimestampOrIso(data, 'purchaseDate')
+        && isOptionalTimestampOrIso(data, 'expiryDate')
+        && isOptionalString(data, 'pharmacyNotes', 500)
+        && isOptionalTimestampOrIso(data, 'lastRefilledAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidRefillEvent(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'quantityAdded',
+          'notes',
+          'createdAt',
+          'createdAtUtc',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isRequiredNonEmptyString(data, 'medicationId', 128)
+        && ('quantityAdded' in data)
+        && data.quantityAdded is number
+        && data.quantityAdded > 0
+        && data.quantityAdded <= 1000000
+        && isOptionalString(data, 'notes', 1000)
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'createdAtUtc')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidNotificationPreferences(data) {
+      return hasOnlyAllowedFields(data, [
+          'themeMode',
+          'textScaleFactor',
+          'highContrast',
+          'reducedMotion',
+          'preferredReminderSound',
+          'voicePreference',
+          'speakingSpeed',
+          'voiceVolume',
+          'voiceCallEnabled',
+          'privacyMode',
+          'vibrationEnabled',
+          'quietHoursStart',
+          'quietHoursEnd',
+          'retryNotificationEnabled',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && (!('themeMode' in data) || data.themeMode == null
+            || data.themeMode in ['system', 'light', 'dark'])
+        && isOptionalBoundedNumber(data, 'textScaleFactor', 0.5, 3.0)
+        && isOptionalBool(data, 'highContrast')
+        && isOptionalBool(data, 'reducedMotion')
+        && isOptionalString(data, 'preferredReminderSound', 100)
+        && isOptionalString(data, 'voicePreference', 100)
+        && isOptionalBoundedNumber(data, 'speakingSpeed', 0.5, 2.0)
+        && isOptionalBoundedNumber(data, 'voiceVolume', 0.0, 1.0)
+        && isOptionalBool(data, 'voiceCallEnabled')
+        && isOptionalBool(data, 'privacyMode')
+        && isOptionalBool(data, 'vibrationEnabled')
+        && isOptionalString(data, 'quietHoursStart', 16)
+        && isOptionalString(data, 'quietHoursEnd', 16)
+        && isOptionalBool(data, 'retryNotificationEnabled')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidFcmToken(data) {
+      return hasOnlyAllowedFields(data, [
+          'token',
+          'platform',
+          'deviceId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isRequiredNonEmptyString(data, 'token', 512)
+        && isOptionalString(data, 'platform', 32)
+        && isOptionalString(data, 'deviceId', 128)
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidCaregiverAccess(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'caregiverEmail',
+          'caregiverName',
+          'relationship',
+          'caregiverUid',
+          'status',
+          'permissions',
+          'approvedAt',
+          'revokedAt',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isOptionalString(data, 'caregiverEmail', 160)
+        && isOptionalString(data, 'caregiverName', 120)
+        && isOptionalString(data, 'relationship', 64)
+        && isOptionalString(data, 'caregiverUid', 128)
+        && ('status' in data)
+        && data.status in ['pending', 'approved', 'revoked', 'declined']
+        && ('permissions' in data)
+        && isValidCaregiverPermissions(data.permissions)
+        && isOptionalTimestampOrIso(data, 'approvedAt')
+        && isOptionalTimestamp(data, 'revokedAt')
+        && isOptionalTimestampOrIso(data, 'createdAt')
+        && isOptionalTimestampOrIso(data, 'updatedAt')
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidUserAuditLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'category',
+          'action',
+          'detail',
+          'timestamp',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isOptionalString(data, 'category', 64)
+        && isRequiredNonEmptyString(data, 'action', 80)
+        && isOptionalString(data, 'detail', 1000)
+        && ('timestamp' in data)
+        && data.timestamp is timestamp
+        && isOptionalString(data, 'clientMutationId', 128)
+        && isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // ===============================================================
+    // Admin Allowlist & Platform Configuration
+    // ===============================================================
+
+    // Admin allowlist — read-only for self/admins; NEVER writable by clients.
+    // Bootstrap admins manually in Firebase Console -> Firestore -> admins/{uid}.
+    match /admins/{adminUid} {
+      allow read: if isOwner(adminUid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Global runtime configuration (maintenance flag, min version, banner).
+    match /appConfig/{configId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin()
+        && isValidAppConfig(request.resource.data)
+        && isUpdatedByCallerOnCreate(request.resource.data);
+      allow update: if isAdmin()
+        && isValidAppConfig(request.resource.data)
+        && isUpdatedByCallerIfChanged();
+      allow delete: if false;
+    }
+
+    // Platform-wide system announcements shown inside DosePal.
+    match /systemAnnouncements/{announcementId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin()
+        && isValidSystemAnnouncement(request.resource.data)
+        && (!('createdBy' in request.resource.data)
+            || request.resource.data.createdBy == null
+            || request.resource.data.createdBy == request.auth.uid)
+        && isUpdatedByCallerOnCreate(request.resource.data);
+      allow update: if isAdmin()
+        && isValidSystemAnnouncement(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdBy', 'createdAt'])
+        && isUpdatedByCallerIfChanged();
+      allow delete: if isAdmin();
+    }
+
+    // Immutable admin audit log.
+    match /adminAuditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && isValidAdminAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // Collection-Group Oversight (Verified Admins ONLY)
+    // Strictly excludes healthConditions, allergies, and vitalRecords.
+    // ===============================================================
+
+    match /{path=**}/medications/{medicationId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/schedules/{scheduleId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/voiceReminders/{reminderId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/doseLogs/{logId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/caregiverAccess/{caregiverId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/inventory/{itemId} {
+      allow read: if isAdmin();
+    }
+
+    // ===============================================================
+    // User Profiles & Subcollections
+    // ===============================================================
+
     match /users/{uid} {
-      allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'profile_summary');
+      allow read: if isOwner(uid)
+        || isAdmin()
+        || hasCaregiverPermission(uid, 'profile_summary');
       allow create: if isOwner(uid)
-        && isNonEmptyString(request.resource.data.fullName, 120)
-        && request.resource.data.uid == uid;
+        && isValidUserProfile(request.resource.data, uid);
       allow update: if isOwner(uid)
-        && request.resource.data.uid == resource.data.uid
-        && isNonEmptyString(request.resource.data.fullName, 120)
-        && isOptionalString(request.resource.data, 'preferredLanguage', 16)
-        && isOptionalString(request.resource.data, 'timezone', 64);
+        && isValidUserProfile(request.resource.data, uid)
+        && isFieldUnchangedIfPresent('uid')
+        && isFieldUnchangedIfPresent('createdAt');
       allow delete: if isOwner(uid);
 
-      // Medications: owner full access; approved caregivers with scope read-only
-      // (or write only when explicitly granted 'manage_medications').
+      // Medications (caregivers with 'manage_medications' may create/update).
+      // Server-managed audio fields are immutable on client updates.
       match /medications/{medicationId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_medications');
-        allow create, update: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
-          && isNonEmptyString(request.resource.data.name, 160)
-          && isNonEmptyString(request.resource.data.dosage, 40)
-          && request.resource.data.instructions is string
-          && request.resource.data.instructions.size() <= 1000;
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_medications');
+        allow create: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          && isValidMedication(request.resource.data, uid);
+        allow update: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          && isValidMedication(request.resource.data, uid)
+          && isFieldUnchangedIfPresent('id')
+          && isFieldUnchangedIfPresent('createdAt')
+          && areImmutableFieldsUnchanged(['audioStoragePath', 'audioGeneratedAt']);
         allow delete: if isOwner(uid);
       }
 
-      // Reminder schedules
+      // Reminder schedules.
       match /schedules/{scheduleId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_schedules');
-        allow create, update: if isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications');
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_schedules');
+        allow create: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          && isValidSchedule(request.resource.data);
+        allow update: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          && isValidSchedule(request.resource.data)
+          && isFieldUnchangedIfPresent('id')
+          && isFieldUnchangedIfPresent('createdAt');
         allow delete: if isOwner(uid);
       }
 
-      // DosePal VoiceCall reminder cycle state (max 2 attempts enforced here too)
+      // DosePal VoiceCall reminder cycle state (max 2 attempts, monotonic retry).
       match /voiceReminders/{reminderId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_missed_alerts');
-        allow create, update: if isOwner(uid)
-          && (!('attemptNumber' in request.resource.data)
-              || (request.resource.data.attemptNumber is int
-                  && request.resource.data.attemptNumber >= 1
-                  && request.resource.data.attemptNumber <= 2));
-        allow delete: if isOwner(uid);
-      }
-
-      // Dose history logs
-      match /doseLogs/{logId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_adherence');
-        allow create, update: if isOwner(uid)
-          && request.resource.data.status in [
-            'taken',
-            'notTaken',
-            'skipped',
-            'missedReminder',
-            'pendingConfirmation',
-            'recordedManually'
-          ]
-          && request.resource.data.eventTimestamp is timestamp;
-        allow delete: if isOwner(uid);
-      }
-
-      // Optional health conditions (strictly owner-only unless explicitly granted)
-      match /healthConditions/{conditionId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_health_profile');
-        allow create, update: if isOwner(uid)
-          && isNonEmptyString(request.resource.data.name, 120);
-        allow delete: if isOwner(uid);
-      }
-
-      // Optional allergies (strictly owner-only unless explicitly granted)
-      match /allergies/{allergyId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_health_profile');
-        allow create, update: if isOwner(uid)
-          && isNonEmptyString(request.resource.data.substance, 120);
-        allow delete: if isOwner(uid);
-      }
-
-      // Optional user-entered health vitals (blood pressure, glucose, weight)
-      match /vitalRecords/{vitalId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_health_profile');
-        allow create, update: if isOwner(uid)
-          && request.resource.data.type in ['blood_pressure', 'blood_glucose', 'weight']
-          && request.resource.data.primaryValue is number;
-        allow delete: if isOwner(uid);
-      }
-
-      // Inventory records
-      match /inventory/{itemId} {
-        allow read: if isOwner(uid) || hasCaregiverPermission(uid, 'view_inventory');
-        allow create, update: if isOwner(uid)
-          && request.resource.data.currentQuantity is number
-          && request.resource.data.currentQuantity >= 0;
-        allow delete: if isOwner(uid);
-      }
-
-      // Notification & accessibility preferences (owner only)
-      match /notificationPreferences/{settingsId} {
-        allow read, write: if isOwner(uid);
-      }
-
-      // Caregiver grants: ONLY the medication owner can approve, modify scopes, or revoke.
-      // The invited caregiver can read their own grant document.
-      match /caregiverAccess/{caregiverUid} {
-        allow read: if isOwner(uid) || (isSignedIn() && request.auth.uid == caregiverUid);
-        allow create, update: if isOwner(uid)
-          && request.resource.data.status in ['pending', 'approved', 'revoked', 'declined']
-          && request.resource.data.permissions is list
-          && isValidTimestampOrNull(request.resource.data.revokedAt);
-        allow delete: if isOwner(uid);
-      }
-
-      // Audit logs: append-only from owner, never editable or deletable by client.
-      match /auditLogs/{logId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_missed_alerts');
         allow create: if isOwner(uid)
-          && isNonEmptyString(request.resource.data.action, 80)
-          && request.resource.data.timestamp is timestamp;
+          && isValidVoiceReminder(request.resource.data);
+        allow update: if isOwner(uid)
+          && isValidVoiceReminder(request.resource.data)
+          && isFieldUnchangedIfPresent('id')
+          && isValidVoiceReminderMonotonicUpdate()
+          && areImmutableFieldsUnchanged(['retryDispatchedAt']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Confirmed dose logs.
+      match /doseLogs/{logId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_adherence');
+        allow create: if isOwner(uid)
+          && isValidDoseLog(request.resource.data);
+        allow update: if isOwner(uid)
+          && isValidDoseLog(request.resource.data)
+          && isFieldUnchangedIfPresent('id');
+        allow delete: if isOwner(uid);
+      }
+
+      // Strictly private medical records — NEVER exposed to admins.
+      match /healthConditions/{conditionId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create: if isOwner(uid)
+          && isValidHealthCondition(request.resource.data);
+        allow update: if isOwner(uid)
+          && isValidHealthCondition(request.resource.data)
+          && isFieldUnchangedIfPresent('id')
+          && isFieldUnchangedIfPresent('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      match /allergies/{allergyId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create: if isOwner(uid)
+          && isValidAllergy(request.resource.data);
+        allow update: if isOwner(uid)
+          && isValidAllergy(request.resource.data)
+          && isFieldUnchangedIfPresent('id')
+          && isFieldUnchangedIfPresent('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      match /vitalRecords/{vitalId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create: if isOwner(uid)
+          && isValidVitalRecord(request.resource.data);
+        allow update: if isOwner(uid)
+          && isValidVitalRecord(request.resource.data)
+          && isFieldUnchangedIfPresent('id');
+        allow delete: if isOwner(uid);
+      }
+
+      // Inventory stock records.
+      match /inventory/{itemId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_inventory');
+        allow create: if isOwner(uid)
+          && isValidInventoryItem(request.resource.data);
+        allow update: if isOwner(uid)
+          && isValidInventoryItem(request.resource.data)
+          && isFieldUnchangedIfPresent('id');
+        allow delete: if isOwner(uid);
+      }
+
+      // Append-only refill events (owner may delete for account cleanup).
+      match /refillEvents/{eventId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_inventory');
+        allow create: if isOwner(uid)
+          && isValidRefillEvent(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(uid);
+      }
+
+      // Notification, accessibility, and VoiceCall settings (owner only).
+      match /notificationPreferences/{settingsId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && isValidNotificationPreferences(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // FCM device registration tokens (owner only; read by Cloud Functions Admin SDK).
+      match /fcmTokens/{tokenId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && isValidFcmToken(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Only the medication owner can approve, edit scopes, or revoke caregiver grants.
+      match /caregiverAccess/{caregiverId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || (isSignedIn() && request.auth.uid == caregiverId);
+        allow create: if isOwner(uid)
+          && isValidCaregiverAccess(request.resource.data);
+        allow update: if isOwner(uid)
+          && isValidCaregiverAccess(request.resource.data)
+          && isFieldUnchangedIfPresent('id')
+          && isFieldUnchangedIfPresent('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // Append-only user audit log.
+      match /auditLogs/{logId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow create: if isOwner(uid)
+          && isValidUserAuditLog(request.resource.data);
         allow update, delete: if false;
       }
     }

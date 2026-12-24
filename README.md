@@ -18,19 +18,21 @@
 
 ## Repository Layout
 
-- `lib/core/` — Config, theme, localization, Drift v2 database & DAOs, Firebase bootstrap, offline sync engine, security/PIN lock/logger, device ID, audio/TTS, local notifications, GoRouter, reusable UI kit.
+- `lib/core/` — Config, theme, localization, Drift v2 database & DAOs, Firebase bootstrap (including Analytics), bidirectional offline sync engine (with Firestore Timestamp coercion & live `appConfig`/`systemAnnouncements` streams), security/PIN lock/logger, device ID, audio/TTS, local notifications, GoRouter, reusable UI kit.
 - `lib/features/` — `auth`, `onboarding`, `dashboard`, `medications`, `scheduling`, `voice_call`, `reports`, `inventory`, `caregivers`, `notifications`, `profile`, `modules` (VoiceCall settings).
 - `functions/` — TypeScript Firebase Cloud Functions (`generateVoiceAudio`, `processWebReminderRetries`, `deleteUserAccountData`).
-- `android/` — `AndroidManifest.xml` (exact alarms, boot receiver, notifications, biometrics) + `MainActivity.kt` (`FlutterFragmentActivity` + high-importance channel).
+- `android/` — `AndroidManifest.xml` (`showWhenLocked`, `turnScreenOn`, `ActionBroadcastReceiver`, exact alarms, boot receiver, notifications, biometrics, default FCM channel `dosepal_voice_reminders_v2`) + `MainActivity.kt` (`FlutterFragmentActivity`, alarm-stream `dosepal_voice_reminders_v2` channel with bundled `res/raw/dosepal_ringtone.wav`, and `call_window` wake-flag channel).
 - `ios/` — `Info.plist` (`NSFaceIDUsageDescription`, `remote-notification`; zero CallKit/PushKit misuse).
 - `web/` — `index.html`, `manifest.json`, `firebase-messaging-sw.js` (privacy-safe Web FCM service worker).
-- `firebase.json`, `.firebaserc`, `firestore.rules`, `storage.rules`, `firestore.indexes.json` — Firebase project & least-privilege security rules.
+- `admin/index.html` — Single-file, upload-ready DosePal Admin Console (Firebase Auth + Analytics + Firestore connected to `dosepal-d7821`, server-enforced `/admins/{uid}` gate with `active` flag, live KPIs, Users/Medications/VoiceCall/Dose Logs/Inventory/Caregivers oversight, Announcements CRUD + JSON upload, global app config JSON import/export, CSV exports, immutable audit logs, and verbatim downloadable/copyable `firestore.rules`, `storage.rules`, and `database.rules.json`).
+- `firebase.json`, `.firebaserc`, `firestore.rules`, `storage.rules`, `database.rules.json`, `firestore.indexes.json` — Firebase project & least-privilege security rules (including default-deny RTDB rules).
 - `.github/workflows/build-and-release.yml` & `.github/workflows/deploy-firebase.yml` — GitHub Actions CI/CD (analyze, test, Cloud Functions, Web zip, Android APK + AAB, iOS unsigned IPA, manual Firebase deploy).
 - `test/` — Unit and widget tests covering validators, logger redaction, PIN lock/lockout, Drift DB/export/purge, DST-safe scheduling, VoiceCall state machine/retry policy, VoiceScriptBuilder, InventoryCalculator, ReportExporter, and end-to-end onboarding-to-dashboard UI flow.
 
 ## Firebase Configuration Status (`dosepal-d7821`)
 
-- **Web (`lib/firebase_options.dart`, `web/firebase-messaging-sw.js`):** Configured for `dosepal-d7821`.
+- **Web (`lib/firebase_options.dart`, `web/firebase-messaging-sw.js`, `admin/index.html`):** Configured for `dosepal-d7821` (including `databaseURL` and `measurementId` / Firebase Analytics).
+- **Admin Console Bootstrap:** Enable Email/Password in Firebase Auth, create your admin user, then manually create Firestore document `admins/{yourUid}` with fields `role: "admin"` and `active: true` (clients can never write `/admins/{uid}`). Upload `admin/index.html` to any HTTPS static host.
 - **Android & iOS:** Not yet registered in `dosepal-d7821`. Run:
   ```bash
   npm install -g firebase-tools
@@ -74,7 +76,7 @@ CI downloads published directly to GitHub Releases (`build-<run_number>`, marked
 
 ## Flutter Web SQLite Note
 
-For browser-persisted Drift/SQLite WASM storage on Web, include `sqlite3.wasm` and `drift_worker.js` matching your installed `sqlite3`/`drift` versions in `web/` before hosting.
+Matching `web/sqlite3.wasm` (`sqlite3 3.5.2`) and `web/drift_worker.js` (`drift 2.36.0`) are already bundled in `web/` for browser-persisted Drift/SQLite WASM storage. If you upgrade `drift` or `sqlite3`, replace both files with the matching release assets.
 
 ## Platform Reliability & Disclaimers
 

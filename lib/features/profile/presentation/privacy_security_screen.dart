@@ -184,8 +184,13 @@ class _PrivacySecurityScreenState extends ConsumerState<PrivacySecurityScreen> {
                 controller: passwordCtrl,
                 obscureText: true,
                 decoration: const InputDecoration(
-                  labelText: 'Confirm password (if email account)',
+                  labelText: 'Current password (required for email accounts)',
                 ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Note: Immutable cloud audit logs require the deployed deleteUserAccountData Cloud Function for complete backend erasure.',
+                style: Theme.of(ctx).textTheme.bodySmall,
               ),
             ],
           ],

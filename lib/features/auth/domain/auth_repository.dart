@@ -29,6 +29,8 @@ abstract class AuthRepository {
     required String newPassword,
   });
 
+  Future<void> reauthenticate({String? currentPassword});
+
   Future<void> deleteAccount({String? currentPassword});
 
   Future<void> signOut();

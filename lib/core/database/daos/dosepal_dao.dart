@@ -60,6 +60,8 @@ class DosePalDao {
               'pharmacyDetails': profile.pharmacyDetails.value,
             if (profile.onboardingCompleted.present)
               'onboardingCompleted': profile.onboardingCompleted.value,
+            if (profile.createdAt.present)
+              'createdAt': profile.createdAt.value.toUtc().toIso8601String(),
             'updatedAt': now.toIso8601String(),
           },
           clientUpdatedAtUtc: now,
@@ -110,6 +112,8 @@ class DosePalDao {
               'voicePreference': settings.voicePreference.value,
             if (settings.speakingSpeed.present)
               'speakingSpeed': settings.speakingSpeed.value,
+            if (settings.voiceVolume.present)
+              'voiceVolume': settings.voiceVolume.value,
             if (settings.voiceCallEnabled.present)
               'voiceCallEnabled': settings.voiceCallEnabled.value,
             if (settings.privacyMode.present)
@@ -405,6 +409,49 @@ class DosePalDao {
           ..orderBy([(t) => OrderingTerm.asc(t.localSeq)])
           ..limit(limit))
         .get();
+  }
+
+  /// Returns `entityType:entityId` keys currently pending upload so remote
+  /// pulls never overwrite unsynced local offline edits.
+  Future<Set<String>> getPendingEntityKeys(String uid) async {
+    final rows = await (_db.select(_db.syncQueue)
+          ..where(
+            (t) =>
+                t.uid.equals(uid) &
+                (t.status.equals('pending') | t.status.equals('retry')),
+          ))
+        .get();
+    return {for (final r in rows) '${r.entityType}:${r.entityId}'};
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote Hydration Helpers (never re-enqueue outbound sync mutations)
+  // ---------------------------------------------------------------------------
+
+  Future<void> upsertProfileFromRemote(UserProfilesCompanion profile) async {
+    await _db.into(_db.userProfiles).insertOnConflictUpdate(profile);
+  }
+
+  Future<void> upsertSettingsFromRemote(UserSettingsCompanion settings) async {
+    await _db.into(_db.userSettings).insertOnConflictUpdate(settings);
+  }
+
+  Future<void> upsertHealthConditionFromRemote(
+    HealthConditionsCompanion row,
+  ) async {
+    await _db.into(_db.healthConditions).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertAllergyFromRemote(AllergiesCompanion row) async {
+    await _db.into(_db.allergies).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertCaregiverFromRemote(CaregiverAccessCompanion row) async {
+    await _db.into(_db.caregiverAccess).insertOnConflictUpdate(row);
+  }
+
+  Future<void> upsertAuditLogFromRemote(AuditLogsCompanion row) async {
+    await _db.into(_db.auditLogs).insert(row, mode: InsertMode.insertOrIgnore);
   }
 
   Stream<int> watchPendingSyncCount(String uid) {

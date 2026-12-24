@@ -1,0 +1,2467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DosePal Admin Console — Operations &amp; Security</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#071426" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --navy: #071426;
+      --bg: #0B1220;
+      --surface: #111C30;
+      --surface-elev: #16243D;
+      --border: #223453;
+      --blue: #247BFF;
+      --blue-hover: #1A64D9;
+      --cyan: #36D9F5;
+      --text: #F2F6FC;
+      --text-sec: #9FB0C8;
+      --text-muted: #6E829E;
+      --success: #16A36A;
+      --success-soft: rgba(22, 163, 106, 0.16);
+      --warning: #F4A62A;
+      --warning-soft: rgba(244, 166, 42, 0.16);
+      --error: #E5484D;
+      --error-soft: rgba(229, 72, 77, 0.16);
+      --info-soft: rgba(36, 123, 255, 0.16);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --sidebar-w: 264px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #0E2342 0%, var(--bg) 42%, var(--navy) 100%);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    h1, h2, h3, h4 { font-family: "Manrope", "Inter", sans-serif; letter-spacing: -0.02em; }
+    button, input, textarea, select { font-family: inherit; font-size: 14px; }
+    .hidden { display: none !important; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--cyan); }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 40px; height: 40px; border-radius: 11px;
+      background: linear-gradient(135deg, var(--navy), var(--blue));
+      border: 1px solid rgba(54, 217, 245, 0.45);
+      display: grid; place-items: center; flex-shrink: 0;
+      box-shadow: 0 6px 20px rgba(36, 123, 255, 0.25);
+    }
+    .brand-title { font-family: "Manrope", sans-serif; font-weight: 800; font-size: 17px; color: #fff; }
+    .brand-sub { font-size: 11px; color: var(--cyan); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+
+    .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+    .auth-card {
+      width: 100%; max-width: 460px;
+      background: rgba(17, 28, 48, 0.95);
+      border: 1px solid var(--border);
+      border-radius: 24px; padding: 36px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+    }
+    .auth-card h1 { font-size: 24px; margin-top: 22px; margin-bottom: 6px; }
+    .auth-card p.lead { color: var(--text-sec); font-size: 14px; margin-bottom: 24px; }
+
+    .field { margin-bottom: 16px; }
+    .field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-sec); margin-bottom: 6px; }
+    .input, .textarea, .select {
+      width: 100%; background: var(--surface-elev); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); color: var(--text); padding: 10px 13px; outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .textarea { resize: vertical; min-height: 92px; }
+    .input:focus, .textarea:focus, .select:focus { border-color: var(--blue); }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 10px 16px; border-radius: var(--radius-sm); border: 1px solid transparent;
+      font-weight: 600; cursor: pointer; transition: all 0.15s ease; white-space: nowrap;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--blue-hover); }
+    .btn-secondary { background: var(--surface-elev); border-color: var(--border); color: var(--text); }
+    .btn-secondary:hover:not(:disabled) { border-color: var(--cyan); }
+    .btn-danger { background: var(--error-soft); border-color: rgba(229, 72, 77, 0.35); color: #ff8e92; }
+    .btn-danger:hover:not(:disabled) { background: var(--error); color: #fff; }
+    .btn-full { width: 100%; }
+    .btn-sm { padding: 7px 12px; font-size: 12.5px; }
+
+    .alert {
+      border-radius: var(--radius-sm); padding: 12px 14px; font-size: 13px;
+      border: 1px solid transparent; margin-bottom: 16px;
+    }
+    .alert-error { background: var(--error-soft); border-color: rgba(229, 72, 77, 0.4); color: #ffb4b6; }
+    .alert-warning { background: var(--warning-soft); border-color: rgba(244, 166, 42, 0.4); color: #ffd485; }
+    .alert-success { background: var(--success-soft); border-color: rgba(22, 163, 106, 0.4); color: #7be3b5; }
+    .alert-info { background: var(--info-soft); border-color: rgba(54, 217, 245, 0.35); color: #b7ebff; }
+
+    .shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      width: var(--sidebar-w); background: var(--surface); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; padding: 20px 14px;
+      position: fixed; top: 0; bottom: 0; left: 0; z-index: 40;
+      transition: transform 0.22s ease;
+    }
+    .nav-list { margin-top: 20px; display: flex; flex-direction: column; gap: 3px; flex: 1; overflow-y: auto; }
+    .nav-btn {
+      width: 100%; display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px; border-radius: 11px;
+      background: transparent; border: 1px solid transparent;
+      color: var(--text-sec); font-weight: 500; cursor: pointer; text-align: left;
+    }
+    .nav-btn:hover { background: var(--surface-elev); color: var(--text); }
+    .nav-btn.active {
+      background: var(--info-soft); border-color: rgba(36, 123, 255, 0.35);
+      color: var(--cyan); font-weight: 600;
+    }
+    .nav-count {
+      margin-left: auto; font-size: 11px; padding: 2px 7px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06); color: var(--text-sec);
+    }
+    .sidebar-foot { border-top: 1px solid var(--border); padding-top: 14px; font-size: 12px; color: var(--text-muted); }
+    .sidebar-user { color: var(--text); font-weight: 600; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .main {
+      flex: 1; margin-left: var(--sidebar-w);
+      padding: 24px 28px 48px; max-width: calc(100vw - var(--sidebar-w));
+    }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; margin-bottom: 22px; flex-wrap: wrap;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .mobile-menu-btn { display: none; }
+    .topbar h1 { font-size: 24px; }
+    .topbar p { color: var(--text-sec); font-size: 13px; }
+    .topbar-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 14px; margin-bottom: 20px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 20px;
+    }
+    .kpi-label { color: var(--text-muted); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-family: "Manrope", sans-serif; font-size: 28px; font-weight: 800; margin: 5px 0 3px; color: #fff; }
+    .kpi-sub { font-size: 12px; color: var(--text-sec); }
+
+    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .section-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 14px; flex-wrap: wrap;
+    }
+    .section-head h2 { font-size: 17px; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+    th { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+    .badge {
+      display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap;
+    }
+    .badge-success { background: var(--success-soft); color: #56e0a5; }
+    .badge-warning { background: var(--warning-soft); color: #ffc86b; }
+    .badge-error { background: var(--error-soft); color: #ff8e92; }
+    .badge-info { background: var(--info-soft); color: var(--cyan); }
+
+    .scope-chip {
+      display: inline-block; padding: 2px 7px; margin: 2px 3px 2px 0; border-radius: 6px;
+      background: rgba(255, 255, 255, 0.06); font-size: 11px; color: var(--text-sec);
+    }
+
+    .code-box {
+      background: #060D18; border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px; color: #CBE0FF; overflow-x: auto; white-space: pre; max-height: 440px;
+    }
+
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    .toolbar .input { max-width: 300px; }
+    .toolbar .select { max-width: 200px; }
+    .toolbar-spacer { flex: 1; }
+
+    .empty-state { text-align: center; color: var(--text-muted); padding: 32px 16px; font-size: 14px; }
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .toggle-row:last-of-type { border-bottom: none; }
+
+    .rules-subnav { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .file-input-hidden { display: none; }
+
+    .ann-item {
+      border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      margin-bottom: 10px; background: var(--surface-elev);
+    }
+    .ann-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+    @media (max-width: 960px) {
+      .sidebar { transform: translateX(-100%); }
+      .sidebar.open { transform: translateX(0); box-shadow: 0 0 40px rgba(0, 0, 0, 0.7); }
+      .main { margin-left: 0; max-width: 100vw; padding: 18px 14px 40px; }
+      .mobile-menu-btn { display: inline-flex; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SIGN-IN GATE -->
+  <div id="authView" class="auth-wrap">
+    <div class="auth-card">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="9.5" y="4" width="5" height="16" rx="2.5" fill="#FFFFFF"/>
+            <rect x="4" y="9.5" width="16" height="5" rx="2.5" fill="#FFFFFF"/>
+            <path d="M18.5 7.5A7.5 7.5 0 0 1 18.5 16.5" stroke="#36D9F5" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">DosePal</div>
+          <div class="brand-sub">Admin Console</div>
+        </div>
+      </div>
+
+      <h1>Authorized Admin Sign In</h1>
+      <p class="lead">Connected to Firebase project <span class="mono">dosepal-d7821</span>. Access is strictly verified server-side by Cloud Firestore Security Rules.</p>
+
+      <div id="authAlert" class="alert alert-error hidden"></div>
+
+      <form id="loginForm">
+        <div class="field">
+          <label for="emailInput">Admin email</label>
+          <input id="emailInput" class="input" type="email" autocomplete="email" placeholder="admin@yourdomain.com" required />
+        </div>
+        <div class="field">
+          <label for="passwordInput">Password</label>
+          <input id="passwordInput" class="input" type="password" autocomplete="current-password" placeholder="Enter password" required />
+        </div>
+        <button id="loginBtn" type="submit" class="btn btn-primary btn-full">Sign In to Admin Console</button>
+      </form>
+
+      <div id="deniedPanel" class="hidden" style="margin-top:18px;">
+        <div class="alert alert-warning">
+          <strong>Admin access not granted (or deactivated).</strong><br/>
+          Your signed-in account UID is:<br/>
+          <code id="deniedUid" class="mono" style="word-break:break-all;"></code><br/><br/>
+          In Firebase Console &rarr; Firestore Database, create document:<br/>
+          <code class="mono">admins/{yourUid}</code> with fields <code class="mono">role: "admin"</code> and <code class="mono">active: true</code>, then click Recheck Access.
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button id="recheckBtn" class="btn btn-primary" style="flex:1">Recheck Access</button>
+          <button id="deniedSignOutBtn" class="btn btn-secondary">Sign Out</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN APPLICATION SHELL -->
+  <div id="appShell" class="shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="9.5" y="4" width="5" height="16" rx="2.5" fill="#FFFFFF"/>
+            <rect x="4" y="9.5" width="16" height="5" rx="2.5" fill="#FFFFFF"/>
+            <path d="M18.5 7.5A7.5 7.5 0 0 1 18.5 16.5" stroke="#36D9F5" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">DosePal</div>
+          <div class="brand-sub">Operations</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Admin navigation">
+        <button class="nav-btn active" data-tab="overview">Overview</button>
+        <button class="nav-btn" data-tab="users">Users <span id="navUsers" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="medications">Medications <span id="navMeds" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="reminders">VoiceCall Monitor <span id="navReminders" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="doselogs">Dose Logs <span id="navLogs" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="inventory">Inventory <span id="navInventory" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="caregivers">Caregivers <span id="navCaregivers" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="announcements">Announcements <span id="navAnn" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="config">App Config</button>
+        <button class="nav-btn" data-tab="audit">Audit Logs <span id="navAudits" class="nav-count">0</span></button>
+        <button class="nav-btn" data-tab="rules">Security Rules</button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div id="adminEmailLabel" class="sidebar-user">admin</div>
+        <div style="margin-bottom:4px;">Project: <span class="mono">dosepal-d7821</span></div>
+        <div style="margin-bottom:10px;">Analytics: <span id="analyticsStatus" class="mono">checking...</span></div>
+        <button id="signOutBtn" class="btn btn-secondary btn-sm btn-full">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuBtn" class="btn btn-secondary btn-sm mobile-menu-btn" aria-label="Toggle navigation">Menu</button>
+          <div>
+            <h1 id="pageTitle">Overview</h1>
+            <p id="pageSubtitle">Live operational data from Cloud Firestore (zero mock data)</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="statusBadge" class="badge badge-info">Connecting</span>
+          <button id="refreshBtn" class="btn btn-secondary btn-sm">Refresh Data</button>
+        </div>
+      </header>
+
+      <div id="globalAlert" class="alert alert-info hidden"></div>
+
+      <!-- OVERVIEW -->
+      <section id="tab-overview" class="tab-panel">
+        <div class="kpi-grid">
+          <div class="card"><div class="kpi-label">Registered Users</div><div id="kpiUsers" class="kpi-value">0</div><div class="kpi-sub">Profiles in /users</div></div>
+          <div class="card"><div class="kpi-label">Medications</div><div id="kpiMeds" class="kpi-value">0</div><div class="kpi-sub">Tracked records</div></div>
+          <div class="card"><div class="kpi-label">Schedules</div><div id="kpiSchedules" class="kpi-value">0</div><div class="kpi-sub">Active &amp; paused</div></div>
+          <div class="card"><div class="kpi-label">VoiceCall Cycles</div><div id="kpiReminders" class="kpi-value">0</div><div class="kpi-sub">Max 2 attempts</div></div>
+          <div class="card"><div class="kpi-label">Dose Logs</div><div id="kpiLogs" class="kpi-value">0</div><div class="kpi-sub">Confirmed user entries</div></div>
+          <div class="card"><div class="kpi-label">Low-Stock Alerts</div><div id="kpiLowStock" class="kpi-value">0</div><div class="kpi-sub">Inventory &le; threshold</div></div>
+          <div class="card"><div class="kpi-label">Caregiver Grants</div><div id="kpiCaregivers" class="kpi-value">0</div><div class="kpi-sub">Owner-controlled</div></div>
+          <div class="card"><div class="kpi-label">Active Notices</div><div id="kpiAnnouncements" class="kpi-value">0</div><div class="kpi-sub">Live announcements</div></div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="section-head">
+              <h2>Privacy Boundary Notice</h2>
+              <span class="badge badge-success">Least Privilege</span>
+            </div>
+            <p style="color:var(--text-sec); font-size:13.5px; margin-bottom:10px;">
+              By design in <code class="mono">firestore.rules</code>, general admin accounts cannot read sensitive patient <code class="mono">healthConditions</code>, <code class="mono">allergies</code>, <code class="mono">vitalRecords</code>, or <code class="mono">refillEvents</code>. Only operational metadata is surfaced here.
+            </p>
+            <p style="color:var(--text-muted); font-size:12.5px;">
+              DosePal does not diagnose illnesses, prescribe dosages, or claim external regulatory certification. Architecture aligns with NDPA privacy-by-design principles.
+            </p>
+          </div>
+          <div class="card">
+            <div class="section-head">
+              <h2>Recent Admin Activity</h2>
+              <button class="btn btn-secondary btn-sm" data-goto="audit">View All</button>
+            </div>
+            <div id="overviewAudits" class="empty-state">No admin actions recorded yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- USERS -->
+      <section id="tab-users" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="userSearch" class="input" type="search" placeholder="Search name, email, UID, timezone..." />
+            <div class="toolbar-spacer"></div>
+            <button id="exportUsersCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Name</th><th>Email</th><th>Language</th><th>Time Zone</th><th>Onboarding</th><th>UID</th></tr></thead>
+              <tbody id="usersBody"><tr><td colspan="6" class="empty-state">Loading users...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- MEDICATIONS -->
+      <section id="tab-medications" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="medSearch" class="input" type="search" placeholder="Search name or category..." />
+            <select id="medStatusFilter" class="select">
+              <option value="all">All statuses</option>
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+              <option value="completed">Completed</option>
+              <option value="archived">Archived</option>
+            </select>
+            <div class="toolbar-spacer"></div>
+            <button id="exportMedsCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Medication</th><th>Dosage</th><th>Form</th><th>VoiceCall</th><th>Audio Ver.</th><th>Status</th></tr></thead>
+              <tbody id="medsBody"><tr><td colspan="6" class="empty-state">Loading medications...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VOICECALL MONITOR -->
+      <section id="tab-reminders" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <select id="reminderStateFilter" class="select">
+              <option value="all">All states</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="ringing">Ringing</option>
+              <option value="retry_pending">Retry pending</option>
+              <option value="retry_ringing">Retry ringing</option>
+              <option value="acknowledged">Acknowledged</option>
+              <option value="declined">Declined</option>
+              <option value="unanswered">Unanswered</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <div class="toolbar-spacer"></div>
+            <button id="exportRemindersCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Reminder ID</th><th>State</th><th>Attempt</th><th>Retry Used</th><th>Outcome</th><th>Scheduled UTC</th></tr></thead>
+              <tbody id="remindersBody"><tr><td colspan="6" class="empty-state">Loading VoiceCall reminders...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- DOSE LOGS -->
+      <section id="tab-doselogs" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <select id="logStatusFilter" class="select">
+              <option value="all">All statuses</option>
+              <option value="taken">Taken</option>
+              <option value="late">Taken late</option>
+              <option value="recordedManually">Recorded manually</option>
+              <option value="notTaken">Not taken</option>
+              <option value="missedReminder">Missed</option>
+              <option value="skipped">Skipped</option>
+              <option value="pendingConfirmation">Pending</option>
+            </select>
+            <div class="toolbar-spacer"></div>
+            <button id="exportLogsCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Log ID</th><th>Medication ID</th><th>Status</th><th>Corrected</th><th>Event Time</th><th>Notes</th></tr></thead>
+              <tbody id="logsBody"><tr><td colspan="6" class="empty-state">Loading dose logs...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- INVENTORY -->
+      <section id="tab-inventory" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <select id="inventoryFilter" class="select">
+              <option value="all">All items</option>
+              <option value="low">Low stock only</option>
+            </select>
+            <div class="toolbar-spacer"></div>
+            <button id="exportInventoryCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Medication ID</th><th>Remaining</th><th>Threshold</th><th>Units/Dose</th><th>Expiry</th><th>Status</th></tr></thead>
+              <tbody id="inventoryBody"><tr><td colspan="6" class="empty-state">Loading inventory...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- CAREGIVERS -->
+      <section id="tab-caregivers" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <select id="caregiverStatusFilter" class="select">
+              <option value="all">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="revoked">Revoked</option>
+              <option value="declined">Declined</option>
+            </select>
+            <div class="toolbar-spacer"></div>
+            <button id="exportCaregiversCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Caregiver</th><th>Email</th><th>Relationship</th><th>Status</th><th>Permissions</th><th>Updated</th></tr></thead>
+              <tbody id="caregiversBody"><tr><td colspan="6" class="empty-state">Loading caregiver grants...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ANNOUNCEMENTS -->
+      <section id="tab-announcements" class="tab-panel hidden">
+        <div class="two-col">
+          <div class="card">
+            <div class="section-head">
+              <h2 id="annFormTitle">Publish Announcement</h2>
+              <div>
+                <input id="annUploadInput" class="file-input-hidden" type="file" accept=".json,application/json" />
+                <button id="annUploadBtn" type="button" class="btn btn-secondary btn-sm">Upload JSON</button>
+              </div>
+            </div>
+            <form id="announcementForm">
+              <input id="annEditId" type="hidden" />
+              <div class="field">
+                <label for="annTitle">Title</label>
+                <input id="annTitle" class="input" maxlength="120" placeholder="Scheduled maintenance notice" required />
+              </div>
+              <div class="field">
+                <label for="annBody">Message</label>
+                <textarea id="annBody" class="textarea" maxlength="1000" placeholder="Provide clear details for DosePal users..." required></textarea>
+              </div>
+              <div class="two-col" style="grid-template-columns: 1fr 1fr; gap: 12px;">
+                <div class="field">
+                  <label for="annSeverity">Severity</label>
+                  <select id="annSeverity" class="select">
+                    <option value="info">Info</option>
+                    <option value="warning">Warning</option>
+                    <option value="critical">Critical</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="annActive">Visibility</label>
+                  <select id="annActive" class="select">
+                    <option value="true">Active (visible in app)</option>
+                    <option value="false">Draft / Inactive</option>
+                  </select>
+                </div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button id="annSubmitBtn" type="submit" class="btn btn-primary">Publish Announcement</button>
+                <button id="annCancelEditBtn" type="button" class="btn btn-secondary hidden">Cancel Edit</button>
+              </div>
+            </form>
+            <p style="color:var(--text-muted); font-size:12px; margin-top:14px;">
+              JSON upload accepts either a single object or an array: <code class="mono">[{"title":"...","body":"...","severity":"info","active":true}]</code>
+            </p>
+          </div>
+          <div class="card">
+            <div class="section-head">
+              <h2>Existing Announcements</h2>
+              <button id="exportAnnJson" class="btn btn-secondary btn-sm">Download JSON</button>
+            </div>
+            <div id="announcementsList" class="empty-state">No announcements published yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- APP CONFIG -->
+      <section id="tab-config" class="tab-panel hidden">
+        <div class="card" style="max-width:680px;">
+          <div class="section-head">
+            <div>
+              <h2>Global App Configuration</h2>
+              <p style="color:var(--text-sec); font-size:13px;">Synced live to signed-in DosePal clients from <code class="mono">/appConfig/global</code>.</p>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <input id="cfgUploadInput" class="file-input-hidden" type="file" accept=".json,application/json" />
+              <button id="cfgUploadBtn" type="button" class="btn btn-secondary btn-sm">Upload JSON</button>
+              <button id="cfgDownloadBtn" type="button" class="btn btn-secondary btn-sm">Download JSON</button>
+            </div>
+          </div>
+          <form id="configForm">
+            <div class="toggle-row">
+              <div>
+                <div style="font-weight:600;">Maintenance Mode</div>
+                <div style="font-size:12px; color:var(--text-muted);">Displays a live maintenance notice in DosePal while keeping offline SQLite active.</div>
+              </div>
+              <input id="cfgMaintenance" type="checkbox" style="width:18px;height:18px;" />
+            </div>
+            <div class="field" style="margin-top:16px;">
+              <label for="cfgMinVersion">Minimum App Version</label>
+              <input id="cfgMinVersion" class="input" maxlength="32" placeholder="0.1.0" />
+            </div>
+            <div class="field">
+              <label for="cfgSupportEmail">Support Email</label>
+              <input id="cfgSupportEmail" class="input" type="email" maxlength="160" placeholder="support@dosepal.example" />
+            </div>
+            <div class="field">
+              <label for="cfgBanner">Global Banner Text (optional)</label>
+              <textarea id="cfgBanner" class="textarea" maxlength="500" placeholder="Leave blank for no global banner."></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Configuration</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- AUDIT LOGS -->
+      <section id="tab-audit" class="tab-panel hidden">
+        <div class="card">
+          <div class="section-head">
+            <h2>Immutable Admin Audit Trail</h2>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <span class="badge badge-info">Append-Only</span>
+              <button id="exportAuditCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Action</th><th>Admin UID</th><th>Details</th><th>Timestamp</th></tr></thead>
+              <tbody id="auditBody"><tr><td colspan="4" class="empty-state">No audit logs yet.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECURITY RULES -->
+      <section id="tab-rules" class="tab-panel hidden">
+        <div class="card">
+          <div class="section-head">
+            <h2>Bootstrap Checklist &amp; Security Rules</h2>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="copyActiveRuleBtn" class="btn btn-primary btn-sm">Copy Active Rules</button>
+              <button id="downloadActiveRuleBtn" class="btn btn-secondary btn-sm">Download File</button>
+            </div>
+          </div>
+          <div class="alert alert-info">
+            <strong>1.</strong> Enable Email/Password in Firebase Console &rarr; Authentication.<br/>
+            <strong>2.</strong> Create your admin user, copy its UID, then create Firestore doc <code class="mono">admins/{UID}</code> with <code class="mono">role: "admin"</code> and <code class="mono">active: true</code>.<br/>
+            <strong>3.</strong> Copy or download the three rule files below and publish them in Firebase Console (Firestore Rules, Storage Rules, Realtime Database Rules).<br/>
+            <strong>4.</strong> Upload this single <code class="mono">admin/index.html</code> file to any HTTPS static host (Firebase Hosting, Netlify, Vercel, GitHub Pages, or cPanel).
+          </div>
+          <div class="rules-subnav">
+            <button class="btn btn-secondary btn-sm rules-tab-btn active" data-rule="firestore">firestore.rules</button>
+            <button class="btn btn-secondary btn-sm rules-tab-btn" data-rule="storage">storage.rules</button>
+            <button class="btn btn-secondary btn-sm rules-tab-btn" data-rule="database">database.rules.json</button>
+          </div>
+          <pre id="rulesCode" class="code-box">rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — DosePal (dosepal-d7821)
+// ===============================================================
+//
+// Least-privilege ownership, granular caregiver scopes, server-enforced
+// admin role verification, immutable audit trails, and strict validation.
+// Designed for privacy-by-design alignment (including NDPA principles).
+//
+// Note on timestamps:
+//   - Security-critical and queried timestamps (adminAuditLogs.timestamp,
+//     users/{uid}/auditLogs.timestamp, doseLogs.eventTimestamp,
+//     voiceReminders.scheduledUtc, voiceReminders.retryScheduledUtc,
+//     caregiverAccess.revokedAt, appConfig.updatedAt,
+//     systemAnnouncements.createdAt/updatedAt) require Firestore `timestamp`.
+//   - Offline-synced Drift metadata fields currently serialized with
+//     `DateTime.toIso8601String()` accept either `timestamp` or a validated
+//     ISO-8601 string (&lt;= 40 chars).
+//
+// Note on offline-first subcollections:
+//   - Parent `/users/{uid}` existence checks are intentionally omitted on
+//     subcollection writes so out-of-order Drift outbox syncs never deadlock.
+//
+// Top-Level Collections:
+//
+// Collection: /admins/{adminUid}
+//   Server/Console bootstrap allowlist (read-only for self/admins; write: false).
+//   Fields:
+//     - role: string (optional, e.g., 'admin')
+//     - active: bool (optional; if present and == false, disables doc-based admin)
+//
+// Collection: /appConfig/{configId}
+//   Global runtime configuration (read: signed-in; create/update: admin; delete: false).
+//   Fields:
+//     - maintenanceMode: bool (optional)
+//     - supportEmail: string | null (optional, &lt;= 160)
+//     - minAppVersion: string | null (optional, &lt;= 32)
+//     - announcementBanner: string | null (optional, &lt;= 500)
+//     - updatedBy: string | null (optional, &lt;= 128; matches caller when set/changed)
+//     - updatedAt: timestamp | null (optional)
+//
+// Collection: /systemAnnouncements/{announcementId}
+//   Platform notices (read: signed-in; create/update/delete: admin).
+//   Fields:
+//     - title: string (required, 1..120)
+//     - body: string (required, 1..1000)
+//     - severity: string (required, 'info'|'warning'|'critical')
+//     - active: bool (required)
+//     - createdBy: string | null (optional, &lt;= 128, immutable on update)
+//     - updatedBy: string | null (optional, &lt;= 128; matches caller when set/changed)
+//     - createdAt: timestamp | null (optional, immutable on update)
+//     - updatedAt: timestamp | null (optional)
+//
+// Collection: /adminAuditLogs/{logId}
+//   Append-only admin audit trail (read/create: admin; update/delete: false).
+//   Fields:
+//     - action: string (required, 1..100)
+//     - adminUid: string (required, == request.auth.uid)
+//     - timestamp: timestamp (required)
+//     - detail: string | null (optional, &lt;= 1000)
+//
+// Collection-Group Reads (admin ONLY — sensitive health records EXCLUDED):
+//   - medications, schedules, voiceReminders, doseLogs, caregiverAccess, inventory
+//   - NEVER exposed: healthConditions, allergies, vitalRecords, refillEvents,
+//     notificationPreferences, fcmTokens
+//
+// Collection: /users/{uid}
+//   User profile (read: owner, admin, or caregiver 'profile_summary'; write: owner).
+//   Note: Contains PII (email, DOB, emergency contact). Consider splitting
+//   non-PII summary fields into a separate collection for stricter separation.
+//   Fields:
+//     - uid: string (required, == path uid, immutable if present on update)
+//     - fullName: string (required, 1..120)
+//     - email: string | null (optional, &lt;= 160)
+//     - dateOfBirthIso: string | null (optional, &lt;= 32)
+//     - ageRange: string | null (optional, &lt;= 32)
+//     - preferredLanguage: string | null (optional, &lt;= 16)
+//     - timezone: string | null (optional, &lt;= 64)
+//     - emergencyContactName: string | null (optional, &lt;= 120)
+//     - emergencyContactPhone: string | null (optional, &lt;= 40)
+//     - healthcareProvider: string | null (optional, &lt;= 160)
+//     - pharmacyDetails: string | null (optional, &lt;= 250)
+//     - onboardingCompleted: bool | null (optional)
+//     - createdAt: timestamp | ISO string | null (optional, immutable if present on update)
+//     - updatedAt: timestamp | ISO string | null (optional)
+//     - clientMutationId: string | null (optional, &lt;= 128)
+//     - clientUpdatedAt: timestamp | null (optional)
+//
+// Subcollections under /users/{uid}:
+//   - medications/{medicationId}        [includes isFavourite, archivedAt, createdAt]
+//   - schedules/{scheduleId}            [includes createdAt]
+//   - voiceReminders/{reminderId}
+//   - doseLogs/{logId}
+//   - healthConditions/{conditionId}    [STRICTLY PRIVATE — NO admin read]
+//   - allergies/{allergyId}             [STRICTLY PRIVATE — NO admin read]
+//   - vitalRecords/{vitalId}            [STRICTLY PRIVATE — NO admin read]
+//   - inventory/{itemId}                [includes initialQuantity, purchaseDate, expiryDate, pharmacyNotes]
+//   - refillEvents/{eventId}            [append-only/deletable; NO admin read]
+//   - notificationPreferences/{settingsId}
+//   - fcmTokens/{tokenId}
+//   - caregiverAccess/{caregiverId}
+//   - auditLogs/{logId}                 [append-only]
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() &amp;&amp; request.auth.uid == uid;
+    }
+
+    // Must only be called when isSignedIn() is true.
+    function isActiveAdminDoc() {
+      let adminPath = /databases/$(database)/documents/admins/$(request.auth.uid);
+      return exists(adminPath)
+        &amp;&amp; (!('active' in get(adminPath).data) || get(adminPath).data.active != false);
+    }
+
+    // Admin access requires either an Auth custom claim `admin: true`
+    // OR an existing, non-deactivated /admins/{uid} document created via
+    // Firebase Console / Admin SDK. Clients can NEVER write to /admins/{uid}.
+    function isAdmin() {
+      return isSignedIn() &amp;&amp; (
+        ('admin' in request.auth.token &amp;&amp; request.auth.token.admin == true)
+        || isActiveAdminDoc()
+      );
+    }
+
+    // Must only be called when isSignedIn() is true.
+    function hasActiveCaregiverGrant(ownerUid, scope) {
+      let grantPath = /databases/$(database)/documents/users/$(ownerUid)/caregiverAccess/$(request.auth.uid);
+      return exists(grantPath)
+        &amp;&amp; ('status' in get(grantPath).data)
+        &amp;&amp; get(grantPath).data.status == 'approved'
+        &amp;&amp; (!('revokedAt' in get(grantPath).data) || get(grantPath).data.revokedAt == null)
+        &amp;&amp; ('permissions' in get(grantPath).data)
+        &amp;&amp; (get(grantPath).data.permissions is list)
+        &amp;&amp; (scope in get(grantPath).data.permissions);
+    }
+
+    // Checks an approved, non-revoked caregiver grant for the signed-in caller.
+    function hasCaregiverPermission(ownerUid, scope) {
+      return isSignedIn() &amp;&amp; hasActiveCaregiverGrant(ownerUid, scope);
+    }
+
+    function hasOnlyAllowedFields(data, allowed) {
+      return data.keys().hasOnly(allowed);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Protects a field against modification or removal once set, while allowing
+    // initialization if a legacy document previously lacked the field.
+    function isFieldUnchangedIfPresent(field) {
+      return !(field in resource.data)
+        || ((field in request.resource.data)
+            &amp;&amp; request.resource.data[field] == resource.data[field]);
+    }
+
+    function isNonEmptyString(value, maxLen) {
+      return value is string &amp;&amp; value.size() &gt; 0 &amp;&amp; value.size() &lt;= maxLen;
+    }
+
+    function isRequiredString(data, key, maxLen) {
+      return (key in data) &amp;&amp; data[key] is string &amp;&amp; data[key].size() &lt;= maxLen;
+    }
+
+    function isRequiredNonEmptyString(data, key, maxLen) {
+      return (key in data) &amp;&amp; isNonEmptyString(data[key], maxLen);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is string &amp;&amp; data[key].size() &lt;= maxLen);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isOptionalTimestamp(data, key) {
+      return !(key in data) || data[key] == null || data[key] is timestamp;
+    }
+
+    function isIsoDateString(value) {
+      return value is string
+        &amp;&amp; value.size() &lt;= 40
+        &amp;&amp; value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})?$');
+    }
+
+    function isOptionalTimestampOrIso(data, key) {
+      return !(key in data)
+        || data[key] == null
+        || data[key] is timestamp
+        || isIsoDateString(data[key]);
+    }
+
+    function isOptionalBoundedInt(data, key, minVal, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is int &amp;&amp; data[key] &gt;= minVal &amp;&amp; data[key] &lt;= maxVal);
+    }
+
+    function isOptionalBoundedNumber(data, key, minVal, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is number &amp;&amp; data[key] &gt;= minVal &amp;&amp; data[key] &lt;= maxVal);
+    }
+
+    function isOptionalPositiveBoundedNumber(data, key, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is number &amp;&amp; data[key] &gt; 0 &amp;&amp; data[key] &lt;= maxVal);
+    }
+
+    function isOptionalScopedPath(data, key, ownerUid, maxLen) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is string
+            &amp;&amp; data[key].size() &lt;= maxLen
+            &amp;&amp; data[key].matches('^users/' + ownerUid + '/.*')
+            &amp;&amp; !data[key].matches('.*[.][.].*')
+            &amp;&amp; !data[key].matches('.*\\\\.*'));
+    }
+
+    function isDoseStatusValue(value) {
+      return value in [
+        'taken',
+        'notTaken',
+        'skipped',
+        'missedReminder',
+        'pendingConfirmation',
+        'recordedManually',
+        'late'
+      ];
+    }
+
+    function isValidCaregiverPermissions(perms) {
+      return perms is list
+        &amp;&amp; perms.size() &lt;= 10
+        &amp;&amp; perms.hasOnly([
+          'profile_summary',
+          'view_missed_alerts',
+          'view_medications',
+          'view_schedules',
+          'view_adherence',
+          'view_inventory',
+          'view_health_profile',
+          'manage_medications'
+        ]);
+    }
+
+    function isUpdatedByCallerOnCreate(data) {
+      return !('updatedBy' in data)
+        || data.updatedBy == null
+        || data.updatedBy == request.auth.uid;
+    }
+
+    function isUpdatedByCallerIfChanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedBy'])
+        || !('updatedBy' in request.resource.data)
+        || request.resource.data.updatedBy == null
+        || request.resource.data.updatedBy == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidAppConfig(data) {
+      return hasOnlyAllowedFields(data, [
+          'maintenanceMode',
+          'supportEmail',
+          'minAppVersion',
+          'announcementBanner',
+          'updatedBy',
+          'updatedAt'
+        ])
+        &amp;&amp; isOptionalBool(data, 'maintenanceMode')
+        &amp;&amp; isOptionalString(data, 'supportEmail', 160)
+        &amp;&amp; isOptionalString(data, 'minAppVersion', 32)
+        &amp;&amp; isOptionalString(data, 'announcementBanner', 500)
+        &amp;&amp; isOptionalString(data, 'updatedBy', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSystemAnnouncement(data) {
+      return hasOnlyAllowedFields(data, [
+          'title',
+          'body',
+          'severity',
+          'active',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        &amp;&amp; isRequiredNonEmptyString(data, 'title', 120)
+        &amp;&amp; isRequiredNonEmptyString(data, 'body', 1000)
+        &amp;&amp; ('severity' in data)
+        &amp;&amp; data.severity in ['info', 'warning', 'critical']
+        &amp;&amp; ('active' in data)
+        &amp;&amp; data.active is bool
+        &amp;&amp; isOptionalString(data, 'createdBy', 128)
+        &amp;&amp; isOptionalString(data, 'updatedBy', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'createdAt')
+        &amp;&amp; isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidAdminAuditLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'action',
+          'adminUid',
+          'timestamp',
+          'detail'
+        ])
+        &amp;&amp; isRequiredNonEmptyString(data, 'action', 100)
+        &amp;&amp; ('adminUid' in data)
+        &amp;&amp; data.adminUid == request.auth.uid
+        &amp;&amp; ('timestamp' in data)
+        &amp;&amp; data.timestamp is timestamp
+        &amp;&amp; isOptionalString(data, 'detail', 1000);
+    }
+
+    function isValidUserProfile(data, uid) {
+      return hasOnlyAllowedFields(data, [
+          'uid',
+          'email',
+          'fullName',
+          'dateOfBirthIso',
+          'ageRange',
+          'preferredLanguage',
+          'timezone',
+          'emergencyContactName',
+          'emergencyContactPhone',
+          'healthcareProvider',
+          'pharmacyDetails',
+          'onboardingCompleted',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; ('uid' in data)
+        &amp;&amp; data.uid == uid
+        &amp;&amp; isRequiredNonEmptyString(data, 'fullName', 120)
+        &amp;&amp; isOptionalString(data, 'email', 160)
+        &amp;&amp; isOptionalString(data, 'dateOfBirthIso', 32)
+        &amp;&amp; isOptionalString(data, 'ageRange', 32)
+        &amp;&amp; isOptionalString(data, 'preferredLanguage', 16)
+        &amp;&amp; isOptionalString(data, 'timezone', 64)
+        &amp;&amp; isOptionalString(data, 'emergencyContactName', 120)
+        &amp;&amp; isOptionalString(data, 'emergencyContactPhone', 40)
+        &amp;&amp; isOptionalString(data, 'healthcareProvider', 160)
+        &amp;&amp; isOptionalString(data, 'pharmacyDetails', 250)
+        &amp;&amp; isOptionalBool(data, 'onboardingCompleted')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidMedication(data, ownerUid) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'name',
+          'brandName',
+          'genericName',
+          'category',
+          'dosage',
+          'dosageUnit',
+          'form',
+          'route',
+          'instructions',
+          'voiceScript',
+          'audioContentHash',
+          'audioVersion',
+          'audioStoragePath',
+          'audioGeneratedAt',
+          'status',
+          'isOngoing',
+          'isFavourite',
+          'voiceCallEnabled',
+          'clinician',
+          'pharmacy',
+          'notes',
+          'startDate',
+          'endDate',
+          'archivedAt',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isRequiredNonEmptyString(data, 'name', 160)
+        &amp;&amp; isOptionalString(data, 'brandName', 160)
+        &amp;&amp; isOptionalString(data, 'genericName', 160)
+        &amp;&amp; isOptionalString(data, 'category', 80)
+        &amp;&amp; isRequiredNonEmptyString(data, 'dosage', 40)
+        &amp;&amp; isOptionalString(data, 'dosageUnit', 32)
+        &amp;&amp; isOptionalString(data, 'form', 48)
+        &amp;&amp; isOptionalString(data, 'route', 48)
+        &amp;&amp; isRequiredString(data, 'instructions', 1000)
+        &amp;&amp; isOptionalString(data, 'voiceScript', 1500)
+        &amp;&amp; isOptionalString(data, 'audioContentHash', 128)
+        &amp;&amp; isOptionalBoundedInt(data, 'audioVersion', 0, 1000000)
+        &amp;&amp; isOptionalScopedPath(data, 'audioStoragePath', ownerUid, 512)
+        &amp;&amp; isOptionalTimestamp(data, 'audioGeneratedAt')
+        &amp;&amp; (!('status' in data) || data.status == null
+            || data.status in ['active', 'paused', 'completed', 'archived'])
+        &amp;&amp; isOptionalBool(data, 'isOngoing')
+        &amp;&amp; isOptionalBool(data, 'isFavourite')
+        &amp;&amp; isOptionalBool(data, 'voiceCallEnabled')
+        &amp;&amp; isOptionalString(data, 'clinician', 160)
+        &amp;&amp; isOptionalString(data, 'pharmacy', 160)
+        &amp;&amp; isOptionalString(data, 'notes', 1000)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'startDate')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'endDate')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'archivedAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidSchedule(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'scheduleType',
+          'scheduledTimesJson',
+          'weekdaysJson',
+          'intervalHours',
+          'dayOfMonth',
+          'oneTimeDateUtc',
+          'timezoneId',
+          'isPaused',
+          'nextOccurrenceUtc',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isOptionalString(data, 'medicationId', 128)
+        &amp;&amp; (!('scheduleType' in data) || data.scheduleType == null
+            || data.scheduleType in [
+              'once_daily',
+              'twice_daily',
+              'three_times_daily',
+              'four_times_daily',
+              'specific_times',
+              'selected_weekdays',
+              'every_hours',
+              'weekly',
+              'monthly',
+              'custom',
+              'one_time'
+            ])
+        &amp;&amp; isOptionalString(data, 'scheduledTimesJson', 2000)
+        &amp;&amp; isOptionalString(data, 'weekdaysJson', 200)
+        &amp;&amp; isOptionalBoundedInt(data, 'intervalHours', 1, 8760)
+        &amp;&amp; isOptionalBoundedInt(data, 'dayOfMonth', 1, 31)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'oneTimeDateUtc')
+        &amp;&amp; isOptionalString(data, 'timezoneId', 64)
+        &amp;&amp; isOptionalBool(data, 'isPaused')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'nextOccurrenceUtc')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidVoiceReminder(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'scheduleId',
+          'scheduledUtc',
+          'timezoneId',
+          'state',
+          'attemptNumber',
+          'retryAllowed',
+          'retryUsed',
+          'retryScheduledUtc',
+          'retryDispatchedAt',
+          'answeredAtUtc',
+          'declinedAtUtc',
+          'closedAtUtc',
+          'finalOutcome',
+          'ownerDeviceId',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 160)
+        &amp;&amp; isOptionalString(data, 'medicationId', 128)
+        &amp;&amp; isOptionalString(data, 'scheduleId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'scheduledUtc')
+        &amp;&amp; isOptionalString(data, 'timezoneId', 64)
+        &amp;&amp; (!('state' in data) || data.state == null
+            || data.state in [
+              'scheduled',
+              'ringing',
+              'acknowledged',
+              'declined',
+              'unanswered',
+              'retry_pending',
+              'retry_ringing',
+              'completed',
+              'cancelled'
+            ])
+        &amp;&amp; isOptionalBoundedInt(data, 'attemptNumber', 1, 2)
+        &amp;&amp; isOptionalBool(data, 'retryAllowed')
+        &amp;&amp; isOptionalBool(data, 'retryUsed')
+        &amp;&amp; isOptionalTimestamp(data, 'retryScheduledUtc')
+        &amp;&amp; isOptionalTimestamp(data, 'retryDispatchedAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'answeredAtUtc')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'declinedAtUtc')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'closedAtUtc')
+        &amp;&amp; isOptionalString(data, 'finalOutcome', 64)
+        &amp;&amp; isOptionalString(data, 'ownerDeviceId', 128)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    // Enforces monotonic attemptNumber (never decreases, max 2) and latches
+    // retryUsed once true so clients cannot reset the 2-attempt cycle.
+    function isValidVoiceReminderMonotonicUpdate() {
+      let attemptOk = !('attemptNumber' in resource.data)
+        || !(resource.data.attemptNumber is int)
+        || (('attemptNumber' in request.resource.data)
+            &amp;&amp; request.resource.data.attemptNumber is int
+            &amp;&amp; request.resource.data.attemptNumber &gt;= resource.data.attemptNumber);
+      let retryOk = !('retryUsed' in resource.data)
+        || resource.data.retryUsed != true
+        || (('retryUsed' in request.resource.data)
+            &amp;&amp; request.resource.data.retryUsed == true);
+      return attemptOk &amp;&amp; retryOk;
+    }
+
+    function isValidDoseLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'scheduleId',
+          'reminderId',
+          'deviceId',
+          'status',
+          'notes',
+          'scheduledForUtc',
+          'eventTimestamp',
+          'isCorrected',
+          'correctedFromStatus',
+          'correctionReason',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isOptionalString(data, 'medicationId', 128)
+        &amp;&amp; isOptionalString(data, 'scheduleId', 128)
+        &amp;&amp; isOptionalString(data, 'reminderId', 160)
+        &amp;&amp; isOptionalString(data, 'deviceId', 128)
+        &amp;&amp; ('status' in data)
+        &amp;&amp; isDoseStatusValue(data.status)
+        &amp;&amp; isOptionalString(data, 'notes', 1000)
+        &amp;&amp; isOptionalTimestamp(data, 'scheduledForUtc')
+        &amp;&amp; ('eventTimestamp' in data)
+        &amp;&amp; data.eventTimestamp is timestamp
+        &amp;&amp; isOptionalBool(data, 'isCorrected')
+        &amp;&amp; (!('correctedFromStatus' in data) || data.correctedFromStatus == null
+            || isDoseStatusValue(data.correctedFromStatus))
+        &amp;&amp; isOptionalString(data, 'correctionReason', 500)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidHealthCondition(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'name',
+          'notes',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isRequiredNonEmptyString(data, 'name', 120)
+        &amp;&amp; isOptionalString(data, 'notes', 1000)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidAllergy(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'substance',
+          'reactionNotes',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isRequiredNonEmptyString(data, 'substance', 120)
+        &amp;&amp; isOptionalString(data, 'reactionNotes', 1000)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidVitalRecord(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'type',
+          'primaryValue',
+          'secondaryValue',
+          'unit',
+          'notes',
+          'recordedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; ('type' in data)
+        &amp;&amp; data.type in ['blood_pressure', 'blood_glucose', 'weight']
+        &amp;&amp; ('primaryValue' in data)
+        &amp;&amp; data.primaryValue is number
+        &amp;&amp; data.primaryValue &gt;= 0
+        &amp;&amp; data.primaryValue &lt;= 10000
+        &amp;&amp; isOptionalBoundedNumber(data, 'secondaryValue', 0, 10000)
+        &amp;&amp; isOptionalString(data, 'unit', 24)
+        &amp;&amp; isOptionalString(data, 'notes', 1000)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'recordedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidInventoryItem(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'initialQuantity',
+          'currentQuantity',
+          'unitsPerDose',
+          'lowStockThreshold',
+          'unitLabel',
+          'purchaseDate',
+          'expiryDate',
+          'pharmacyNotes',
+          'lastRefilledAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isOptionalString(data, 'medicationId', 128)
+        &amp;&amp; isOptionalBoundedNumber(data, 'initialQuantity', 0, 1000000)
+        &amp;&amp; ('currentQuantity' in data)
+        &amp;&amp; data.currentQuantity is number
+        &amp;&amp; data.currentQuantity &gt;= 0
+        &amp;&amp; data.currentQuantity &lt;= 1000000
+        &amp;&amp; isOptionalPositiveBoundedNumber(data, 'unitsPerDose', 10000)
+        &amp;&amp; isOptionalBoundedNumber(data, 'lowStockThreshold', 0, 1000000)
+        &amp;&amp; isOptionalString(data, 'unitLabel', 48)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'purchaseDate')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'expiryDate')
+        &amp;&amp; isOptionalString(data, 'pharmacyNotes', 500)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'lastRefilledAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidRefillEvent(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'medicationId',
+          'quantityAdded',
+          'notes',
+          'createdAt',
+          'createdAtUtc',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isRequiredNonEmptyString(data, 'medicationId', 128)
+        &amp;&amp; ('quantityAdded' in data)
+        &amp;&amp; data.quantityAdded is number
+        &amp;&amp; data.quantityAdded &gt; 0
+        &amp;&amp; data.quantityAdded &lt;= 1000000
+        &amp;&amp; isOptionalString(data, 'notes', 1000)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAtUtc')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidNotificationPreferences(data) {
+      return hasOnlyAllowedFields(data, [
+          'themeMode',
+          'textScaleFactor',
+          'highContrast',
+          'reducedMotion',
+          'preferredReminderSound',
+          'voicePreference',
+          'speakingSpeed',
+          'voiceVolume',
+          'voiceCallEnabled',
+          'privacyMode',
+          'vibrationEnabled',
+          'quietHoursStart',
+          'quietHoursEnd',
+          'retryNotificationEnabled',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; (!('themeMode' in data) || data.themeMode == null
+            || data.themeMode in ['system', 'light', 'dark'])
+        &amp;&amp; isOptionalBoundedNumber(data, 'textScaleFactor', 0.5, 3.0)
+        &amp;&amp; isOptionalBool(data, 'highContrast')
+        &amp;&amp; isOptionalBool(data, 'reducedMotion')
+        &amp;&amp; isOptionalString(data, 'preferredReminderSound', 100)
+        &amp;&amp; isOptionalString(data, 'voicePreference', 100)
+        &amp;&amp; isOptionalBoundedNumber(data, 'speakingSpeed', 0.5, 2.0)
+        &amp;&amp; isOptionalBoundedNumber(data, 'voiceVolume', 0.0, 1.0)
+        &amp;&amp; isOptionalBool(data, 'voiceCallEnabled')
+        &amp;&amp; isOptionalBool(data, 'privacyMode')
+        &amp;&amp; isOptionalBool(data, 'vibrationEnabled')
+        &amp;&amp; isOptionalString(data, 'quietHoursStart', 16)
+        &amp;&amp; isOptionalString(data, 'quietHoursEnd', 16)
+        &amp;&amp; isOptionalBool(data, 'retryNotificationEnabled')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidFcmToken(data) {
+      return hasOnlyAllowedFields(data, [
+          'token',
+          'platform',
+          'deviceId',
+          'createdAt',
+          'updatedAt'
+        ])
+        &amp;&amp; isRequiredNonEmptyString(data, 'token', 512)
+        &amp;&amp; isOptionalString(data, 'platform', 32)
+        &amp;&amp; isOptionalString(data, 'deviceId', 128)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidCaregiverAccess(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'caregiverEmail',
+          'caregiverName',
+          'relationship',
+          'caregiverUid',
+          'status',
+          'permissions',
+          'approvedAt',
+          'revokedAt',
+          'createdAt',
+          'updatedAt',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isOptionalString(data, 'caregiverEmail', 160)
+        &amp;&amp; isOptionalString(data, 'caregiverName', 120)
+        &amp;&amp; isOptionalString(data, 'relationship', 64)
+        &amp;&amp; isOptionalString(data, 'caregiverUid', 128)
+        &amp;&amp; ('status' in data)
+        &amp;&amp; data.status in ['pending', 'approved', 'revoked', 'declined']
+        &amp;&amp; ('permissions' in data)
+        &amp;&amp; isValidCaregiverPermissions(data.permissions)
+        &amp;&amp; isOptionalTimestampOrIso(data, 'approvedAt')
+        &amp;&amp; isOptionalTimestamp(data, 'revokedAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'createdAt')
+        &amp;&amp; isOptionalTimestampOrIso(data, 'updatedAt')
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    function isValidUserAuditLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'id',
+          'category',
+          'action',
+          'detail',
+          'timestamp',
+          'clientMutationId',
+          'clientUpdatedAt'
+        ])
+        &amp;&amp; isOptionalString(data, 'id', 128)
+        &amp;&amp; isOptionalString(data, 'category', 64)
+        &amp;&amp; isRequiredNonEmptyString(data, 'action', 80)
+        &amp;&amp; isOptionalString(data, 'detail', 1000)
+        &amp;&amp; ('timestamp' in data)
+        &amp;&amp; data.timestamp is timestamp
+        &amp;&amp; isOptionalString(data, 'clientMutationId', 128)
+        &amp;&amp; isOptionalTimestamp(data, 'clientUpdatedAt');
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Admin Allowlist &amp; Platform Configuration
+    // ===============================================================
+
+    // Admin allowlist — read-only for self/admins; NEVER writable by clients.
+    // Bootstrap admins manually in Firebase Console -&gt; Firestore -&gt; admins/{uid}.
+    match /admins/{adminUid} {
+      allow read: if isOwner(adminUid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Global runtime configuration (maintenance flag, min version, banner).
+    match /appConfig/{configId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin()
+        &amp;&amp; isValidAppConfig(request.resource.data)
+        &amp;&amp; isUpdatedByCallerOnCreate(request.resource.data);
+      allow update: if isAdmin()
+        &amp;&amp; isValidAppConfig(request.resource.data)
+        &amp;&amp; isUpdatedByCallerIfChanged();
+      allow delete: if false;
+    }
+
+    // Platform-wide system announcements shown inside DosePal.
+    match /systemAnnouncements/{announcementId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin()
+        &amp;&amp; isValidSystemAnnouncement(request.resource.data)
+        &amp;&amp; (!('createdBy' in request.resource.data)
+            || request.resource.data.createdBy == null
+            || request.resource.data.createdBy == request.auth.uid)
+        &amp;&amp; isUpdatedByCallerOnCreate(request.resource.data);
+      allow update: if isAdmin()
+        &amp;&amp; isValidSystemAnnouncement(request.resource.data)
+        &amp;&amp; areImmutableFieldsUnchanged(['createdBy', 'createdAt'])
+        &amp;&amp; isUpdatedByCallerIfChanged();
+      allow delete: if isAdmin();
+    }
+
+    // Immutable admin audit log.
+    match /adminAuditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        &amp;&amp; isValidAdminAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // Collection-Group Oversight (Verified Admins ONLY)
+    // Strictly excludes healthConditions, allergies, and vitalRecords.
+    // ===============================================================
+
+    match /{path=**}/medications/{medicationId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/schedules/{scheduleId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/voiceReminders/{reminderId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/doseLogs/{logId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/caregiverAccess/{caregiverId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/inventory/{itemId} {
+      allow read: if isAdmin();
+    }
+
+    // ===============================================================
+    // User Profiles &amp; Subcollections
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read: if isOwner(uid)
+        || isAdmin()
+        || hasCaregiverPermission(uid, 'profile_summary');
+      allow create: if isOwner(uid)
+        &amp;&amp; isValidUserProfile(request.resource.data, uid);
+      allow update: if isOwner(uid)
+        &amp;&amp; isValidUserProfile(request.resource.data, uid)
+        &amp;&amp; isFieldUnchangedIfPresent('uid')
+        &amp;&amp; isFieldUnchangedIfPresent('createdAt');
+      allow delete: if isOwner(uid);
+
+      // Medications (caregivers with 'manage_medications' may create/update).
+      // Server-managed audio fields are immutable on client updates.
+      match /medications/{medicationId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_medications');
+        allow create: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          &amp;&amp; isValidMedication(request.resource.data, uid);
+        allow update: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          &amp;&amp; isValidMedication(request.resource.data, uid)
+          &amp;&amp; isFieldUnchangedIfPresent('id')
+          &amp;&amp; isFieldUnchangedIfPresent('createdAt')
+          &amp;&amp; areImmutableFieldsUnchanged(['audioStoragePath', 'audioGeneratedAt']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Reminder schedules.
+      match /schedules/{scheduleId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_schedules');
+        allow create: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          &amp;&amp; isValidSchedule(request.resource.data);
+        allow update: if (isOwner(uid) || hasCaregiverPermission(uid, 'manage_medications'))
+          &amp;&amp; isValidSchedule(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id')
+          &amp;&amp; isFieldUnchangedIfPresent('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // DosePal VoiceCall reminder cycle state (max 2 attempts, monotonic retry).
+      match /voiceReminders/{reminderId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_missed_alerts');
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidVoiceReminder(request.resource.data);
+        allow update: if isOwner(uid)
+          &amp;&amp; isValidVoiceReminder(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id')
+          &amp;&amp; isValidVoiceReminderMonotonicUpdate()
+          &amp;&amp; areImmutableFieldsUnchanged(['retryDispatchedAt']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Confirmed dose logs.
+      match /doseLogs/{logId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_adherence');
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidDoseLog(request.resource.data);
+        allow update: if isOwner(uid)
+          &amp;&amp; isValidDoseLog(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id');
+        allow delete: if isOwner(uid);
+      }
+
+      // Strictly private medical records — NEVER exposed to admins.
+      match /healthConditions/{conditionId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidHealthCondition(request.resource.data);
+        allow update: if isOwner(uid)
+          &amp;&amp; isValidHealthCondition(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id')
+          &amp;&amp; isFieldUnchangedIfPresent('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      match /allergies/{allergyId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidAllergy(request.resource.data);
+        allow update: if isOwner(uid)
+          &amp;&amp; isValidAllergy(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id')
+          &amp;&amp; isFieldUnchangedIfPresent('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      match /vitalRecords/{vitalId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_health_profile');
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidVitalRecord(request.resource.data);
+        allow update: if isOwner(uid)
+          &amp;&amp; isValidVitalRecord(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id');
+        allow delete: if isOwner(uid);
+      }
+
+      // Inventory stock records.
+      match /inventory/{itemId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || hasCaregiverPermission(uid, 'view_inventory');
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidInventoryItem(request.resource.data);
+        allow update: if isOwner(uid)
+          &amp;&amp; isValidInventoryItem(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id');
+        allow delete: if isOwner(uid);
+      }
+
+      // Append-only refill events (owner may delete for account cleanup).
+      match /refillEvents/{eventId} {
+        allow read: if isOwner(uid)
+          || hasCaregiverPermission(uid, 'view_inventory');
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidRefillEvent(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(uid);
+      }
+
+      // Notification, accessibility, and VoiceCall settings (owner only).
+      match /notificationPreferences/{settingsId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          &amp;&amp; isValidNotificationPreferences(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // FCM device registration tokens (owner only; read by Cloud Functions Admin SDK).
+      match /fcmTokens/{tokenId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          &amp;&amp; isValidFcmToken(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Only the medication owner can approve, edit scopes, or revoke caregiver grants.
+      match /caregiverAccess/{caregiverId} {
+        allow read: if isOwner(uid)
+          || isAdmin()
+          || (isSignedIn() &amp;&amp; request.auth.uid == caregiverId);
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidCaregiverAccess(request.resource.data);
+        allow update: if isOwner(uid)
+          &amp;&amp; isValidCaregiverAccess(request.resource.data)
+          &amp;&amp; isFieldUnchangedIfPresent('id')
+          &amp;&amp; isFieldUnchangedIfPresent('createdAt');
+        allow delete: if isOwner(uid);
+      }
+
+      // Append-only user audit log.
+      match /auditLogs/{logId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow create: if isOwner(uid)
+          &amp;&amp; isValidUserAuditLog(request.resource.data);
+        allow update, delete: if false;
+      }
+    }
+  }
+}
+</pre>
+          <pre id="storageRulesCode" class="code-box hidden">rules_version = '2';
+
+// DosePal Firebase Storage Security Rules
+// All VoiceCall audio recordings and medication photos are strictly private.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isOwner(uid) {
+      return request.auth != null &amp;&amp; request.auth.uid == uid;
+    }
+
+    // Default deny everything
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Generated VoiceCall TTS audio files (written by Cloud Functions Admin SDK,
+    // read-only for the owning user).
+    match /users/{uid}/voiceAudio/{medicationId}/{fileName} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // Optional medication photo uploads (strictly owner-only, image MIME, max 5 MB)
+    match /users/{uid}/medicationImages/{medicationId}/{fileName} {
+      allow read: if isOwner(uid);
+      allow write: if isOwner(uid)
+        &amp;&amp; request.resource.size &lt;= 5 * 1024 * 1024
+        &amp;&amp; request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if isOwner(uid);
+    }
+
+    // Temporary exported reports (owner-only, PDF/CSV, max 10 MB)
+    match /users/{uid}/exports/{fileName} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+      allow delete: if isOwner(uid);
+    }
+  }
+}
+</pre>
+          <pre id="databaseRulesCode" class="code-box hidden">{
+  "rules": {
+    ".read": false,
+    ".write": false
+  }
+}
+</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getAnalytics, isSupported as isAnalyticsSupported } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-analytics.js";
+    import {
+      getAuth,
+      onAuthStateChanged,
+      signInWithEmailAndPassword,
+      signOut
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      collectionGroup,
+      doc,
+      getDoc,
+      getDocs,
+      setDoc,
+      updateDoc,
+      addDoc,
+      deleteDoc,
+      query,
+      orderBy,
+      limit,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    // Official DosePal Web Firebase configuration for project `dosepal-d7821`.
+    // Client config values are public identifiers; access is enforced strictly
+    // by Firebase Auth, App Check, and Cloud Firestore Security Rules.
+    const firebaseConfig = {
+      apiKey: "AIzaSyBTqTYBe4cESppXdfr1m4KqgAPEsD5ytL4",
+      authDomain: "dosepal-d7821.firebaseapp.com",
+      databaseURL: "https://dosepal-d7821-default-rtdb.firebaseio.com",
+      projectId: "dosepal-d7821",
+      storageBucket: "dosepal-d7821.firebasestorage.app",
+      messagingSenderId: "709104818064",
+      appId: "1:709104818064:web:61094de379be7907e90515",
+      measurementId: "G-T870BY785V"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // Initialize Analytics safely (never blocks console if blocked by browser).
+    isAnalyticsSupported()
+      .then((ok) => {
+        if (ok) {
+          getAnalytics(app);
+          const el = document.getElementById("analyticsStatus");
+          if (el) el.textContent = "active";
+        } else {
+          const el = document.getElementById("analyticsStatus");
+          if (el) el.textContent = "unsupported";
+        }
+      })
+      .catch(() => {
+        const el = document.getElementById("analyticsStatus");
+        if (el) el.textContent = "blocked/offline";
+      });
+
+    const state = {
+      users: [],
+      meds: [],
+      schedules: [],
+      reminders: [],
+      logs: [],
+      inventory: [],
+      caregivers: [],
+      announcements: [],
+      audits: [],
+      config: null,
+      activeRuleKey: "firestore",
+      currentUser: null
+    };
+
+    const $ = (id) => document.getElementById(id);
+    function esc(v) {
+      return String(v ?? "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[c]);
+    }
+    function fmtTime(val) {
+      if (!val) return "—";
+      if (typeof val.toDate === "function") return val.toDate().toLocaleString();
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? String(val) : d.toLocaleString();
+    }
+    function csvCell(raw) {
+      let text = String(raw ?? "");
+      // Neutralize spreadsheet formula injection characters
+      if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    }
+    function downloadFile(filename, content, mime = "text/plain;charset=utf-8") {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+    function exportCsv(filename, headers, rows) {
+      const lines = [
+        headers.map(csvCell).join(","),
+        ...rows.map((r) => r.map(csvCell).join(","))
+      ];
+      downloadFile(filename, lines.join("\r\n"), "text/csv;charset=utf-8");
+    }
+    function showAlert(msg, tone = "info") {
+      const el = $("globalAlert");
+      el.className = `alert alert-${tone}`;
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+    function clearAlert() { $("globalAlert").classList.add("hidden"); }
+    function setAuthError(msg) {
+      const el = $("authAlert");
+      if (!msg) { el.classList.add("hidden"); return; }
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+
+    async function writeAudit(action, detail = "") {
+      if (!state.currentUser) return;
+      await addDoc(collection(db, "adminAuditLogs"), {
+        action: String(action).slice(0, 100),
+        detail: String(detail).slice(0, 1000),
+        adminUid: state.currentUser.uid,
+        timestamp: serverTimestamp()
+      });
+    }
+
+    async function verifyAdminRole(user) {
+      const tokenRes = await user.getIdTokenResult(true);
+      if (tokenRes.claims?.admin === true) return true;
+      const snap = await getDoc(doc(db, "admins", user.uid));
+      return snap.exists() && snap.data()?.active !== false;
+    }
+
+    async function safeLoad(label, fn, warnings) {
+      try {
+        return await fn();
+      } catch (err) {
+        warnings.push(`${label}: ${err.message || err.code || "failed"}`);
+        return null;
+      }
+    }
+
+    async function loadAllData() {
+      clearAlert();
+      $("statusBadge").textContent = "Syncing";
+      $("statusBadge").className = "badge badge-info";
+      const warnings = [];
+
+      const [
+        usersSnap,
+        medsSnap,
+        schedSnap,
+        remSnap,
+        logsSnap,
+        invSnap,
+        careSnap,
+        annSnap,
+        cfgSnap,
+        auditSnap
+      ] = await Promise.all([
+        safeLoad("users", () => getDocs(query(collection(db, "users"), limit(250))), warnings),
+        safeLoad("medications", () => getDocs(query(collectionGroup(db, "medications"), limit(300))), warnings),
+        safeLoad("schedules", () => getDocs(query(collectionGroup(db, "schedules"), limit(300))), warnings),
+        safeLoad("voiceReminders", () => getDocs(query(collectionGroup(db, "voiceReminders"), limit(300))), warnings),
+        safeLoad("doseLogs", () => getDocs(query(collectionGroup(db, "doseLogs"), limit(500))), warnings),
+        safeLoad("inventory", () => getDocs(query(collectionGroup(db, "inventory"), limit(300))), warnings),
+        safeLoad("caregiverAccess", () => getDocs(query(collectionGroup(db, "caregiverAccess"), limit(250))), warnings),
+        safeLoad("systemAnnouncements", () => getDocs(query(collection(db, "systemAnnouncements"), orderBy("createdAt", "desc"), limit(50))), warnings),
+        safeLoad("appConfig", () => getDoc(doc(db, "appConfig", "global")), warnings),
+        safeLoad("adminAuditLogs", () => getDocs(query(collection(db, "adminAuditLogs"), orderBy("timestamp", "desc"), limit(100))), warnings)
+      ]);
+
+      state.users = usersSnap ? usersSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.meds = medsSnap ? medsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.schedules = schedSnap ? schedSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.reminders = remSnap ? remSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.logs = logsSnap ? logsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.inventory = invSnap ? invSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.caregivers = careSnap ? careSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.announcements = annSnap ? annSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.audits = auditSnap ? auditSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+      state.config = cfgSnap && cfgSnap.exists() ? cfgSnap.data() : null;
+
+      const lowStock = state.inventory.filter((i) => Number(i.currentQuantity ?? 0) <= Number(i.lowStockThreshold ?? 5)).length;
+      const activeAnn = state.announcements.filter((a) => a.active).length;
+
+      $("kpiUsers").textContent = String(state.users.length);
+      $("kpiMeds").textContent = String(state.meds.length);
+      $("kpiSchedules").textContent = String(state.schedules.length);
+      $("kpiReminders").textContent = String(state.reminders.length);
+      $("kpiLogs").textContent = String(state.logs.length);
+      $("kpiLowStock").textContent = String(lowStock);
+      $("kpiCaregivers").textContent = String(state.caregivers.length);
+      $("kpiAnnouncements").textContent = String(activeAnn);
+
+      $("navUsers").textContent = String(state.users.length);
+      $("navMeds").textContent = String(state.meds.length);
+      $("navReminders").textContent = String(state.reminders.length);
+      $("navLogs").textContent = String(state.logs.length);
+      $("navInventory").textContent = String(state.inventory.length);
+      $("navCaregivers").textContent = String(state.caregivers.length);
+      $("navAnn").textContent = String(activeAnn);
+      $("navAudits").textContent = String(state.audits.length);
+
+      if (state.config) {
+        $("cfgMaintenance").checked = Boolean(state.config.maintenanceMode);
+        $("cfgMinVersion").value = state.config.minAppVersion || "";
+        $("cfgSupportEmail").value = state.config.supportEmail || "";
+        $("cfgBanner").value = state.config.announcementBanner || "";
+      }
+
+      renderUsers();
+      renderMeds();
+      renderReminders();
+      renderLogs();
+      renderInventory();
+      renderCaregivers();
+      renderAnnouncements();
+      renderAudits();
+
+      if (warnings.length > 0) {
+        $("statusBadge").textContent = "Partial / Rule Warning";
+        $("statusBadge").className = "badge badge-warning";
+        showAlert(`Some queries failed — confirm firestore.rules and indexes are deployed: ${warnings.join(" | ")}`, "warning");
+      } else {
+        $("statusBadge").textContent = "Live Connected";
+        $("statusBadge").className = "badge badge-success";
+      }
+    }
+
+    function renderUsers() {
+      const q = $("userSearch").value.trim().toLowerCase();
+      const rows = state.users.filter((u) => !q || `${u.fullName || ""} ${u.email || ""} ${u.id} ${u.timezone || ""}`.toLowerCase().includes(q));
+      $("usersBody").innerHTML = rows.length === 0
+        ? `<tr><td colspan="6" class="empty-state">No matching users found.</td></tr>`
+        : rows.map((u) => `
+          <tr>
+            <td><strong>${esc(u.fullName || "Unnamed")}</strong></td>
+            <td>${esc(u.email || "—")}</td>
+            <td>${esc(u.preferredLanguage || "en")}</td>
+            <td>${esc(u.timezone || "UTC")}</td>
+            <td><span class="badge ${u.onboardingCompleted ? "badge-success" : "badge-warning"}">${u.onboardingCompleted ? "Complete" : "Pending"}</span></td>
+            <td class="mono">${esc(u.id)}</td>
+          </tr>`).join("");
+    }
+
+    function renderMeds() {
+      const q = $("medSearch").value.trim().toLowerCase();
+      const status = $("medStatusFilter").value;
+      const rows = state.meds.filter((m) => (status === "all" || (m.status || "active") === status) && (!q || `${m.name || ""} ${m.category || ""}`.toLowerCase().includes(q)));
+      $("medsBody").innerHTML = rows.length === 0
+        ? `<tr><td colspan="6" class="empty-state">No medications found.</td></tr>`
+        : rows.map((m) => `
+          <tr>
+            <td><strong>${esc(m.name || "—")}</strong></td>
+            <td>${esc(m.dosage || "")} ${esc(m.dosageUnit || "")}</td>
+            <td>${esc(m.form || "—")}</td>
+            <td><span class="badge ${m.voiceCallEnabled ? "badge-info" : "badge-warning"}">${m.voiceCallEnabled ? "Enabled" : "Off"}</span></td>
+            <td>v${esc(m.audioVersion ?? 0)}</td>
+            <td><span class="badge ${(m.status || "active") === "active" ? "badge-success" : "badge-warning"}">${esc(m.status || "active")}</span></td>
+          </tr>`).join("");
+    }
+
+    function renderReminders() {
+      const filter = $("reminderStateFilter").value;
+      const rows = state.reminders.filter((r) => filter === "all" || r.state === filter);
+      $("remindersBody").innerHTML = rows.length === 0
+        ? `<tr><td colspan="6" class="empty-state">No VoiceCall reminder records found.</td></tr>`
+        : rows.map((r) => `
+          <tr>
+            <td class="mono">${esc(r.id)}</td>
+            <td><span class="badge ${r.state === "completed" ? "badge-success" : (r.state === "unanswered" ? "badge-error" : "badge-info")}">${esc(r.state || "—")}</span></td>
+            <td>${esc(r.attemptNumber ?? 1)} / 2</td>
+            <td>${r.retryUsed ? "Yes" : "No"}</td>
+            <td>${esc(r.finalOutcome || "—")}</td>
+            <td>${esc(fmtTime(r.scheduledUtc))}</td>
+          </tr>`).join("");
+    }
+
+    function renderLogs() {
+      const filter = $("logStatusFilter").value;
+      const rows = state.logs.filter((l) => filter === "all" || l.status === filter);
+      $("logsBody").innerHTML = rows.length === 0
+        ? `<tr><td colspan="6" class="empty-state">No dose logs found.</td></tr>`
+        : rows.map((l) => `
+          <tr>
+            <td class="mono">${esc(l.id)}</td>
+            <td class="mono">${esc(l.medicationId || "—")}</td>
+            <td><span class="badge ${(l.status === "taken" || l.status === "late" || l.status === "recordedManually") ? "badge-success" : (l.status === "missedReminder" ? "badge-error" : "badge-warning")}">${esc(l.status || "—")}</span></td>
+            <td>${l.isCorrected ? `Yes (${esc(l.correctedFromStatus || "")})` : "No"}</td>
+            <td>${esc(fmtTime(l.eventTimestamp))}</td>
+            <td>${esc(l.notes || "—")}</td>
+          </tr>`).join("");
+    }
+
+    function renderInventory() {
+      const lowOnly = $("inventoryFilter").value === "low";
+      const rows = state.inventory.filter((i) => !lowOnly || Number(i.currentQuantity ?? 0) <= Number(i.lowStockThreshold ?? 5));
+      $("inventoryBody").innerHTML = rows.length === 0
+        ? `<tr><td colspan="6" class="empty-state">No matching inventory records.</td></tr>`
+        : rows.map((i) => {
+          const isLow = Number(i.currentQuantity ?? 0) <= Number(i.lowStockThreshold ?? 5);
+          return `
+          <tr>
+            <td class="mono">${esc(i.medicationId || i.id)}</td>
+            <td><strong>${esc(i.currentQuantity ?? 0)}</strong> ${esc(i.unitLabel || "units")}</td>
+            <td>${esc(i.lowStockThreshold ?? 5)}</td>
+            <td>${esc(i.unitsPerDose ?? 1)}</td>
+            <td>${esc(i.expiryDate ? fmtTime(i.expiryDate) : "—")}</td>
+            <td><span class="badge ${isLow ? "badge-warning" : "badge-success"}">${isLow ? "Low Stock" : "Stocked"}</span></td>
+          </tr>`;
+        }).join("");
+    }
+
+    function renderCaregivers() {
+      const filter = $("caregiverStatusFilter").value;
+      const rows = state.caregivers.filter((c) => filter === "all" || c.status === filter);
+      $("caregiversBody").innerHTML = rows.length === 0
+        ? `<tr><td colspan="6" class="empty-state">No caregiver records found.</td></tr>`
+        : rows.map((c) => `
+          <tr>
+            <td><strong>${esc(c.caregiverName || "—")}</strong></td>
+            <td>${esc(c.caregiverEmail || "—")}</td>
+            <td>${esc(c.relationship || "—")}</td>
+            <td><span class="badge ${c.status === "approved" ? "badge-success" : (c.status === "revoked" ? "badge-error" : "badge-warning")}">${esc(c.status || "pending")}</span></td>
+            <td>${(Array.isArray(c.permissions) ? c.permissions : []).map((p) => `<span class="scope-chip">${esc(p)}</span>`).join("") || "—"}</td>
+            <td>${esc(fmtTime(c.updatedAt))}</td>
+          </tr>`).join("");
+    }
+
+    function resetAnnForm() {
+      $("annEditId").value = "";
+      $("annFormTitle").textContent = "Publish Announcement";
+      $("annSubmitBtn").textContent = "Publish Announcement";
+      $("annCancelEditBtn").classList.add("hidden");
+      $("announcementForm").reset();
+      $("annActive").value = "true";
+    }
+
+    function renderAnnouncements() {
+      const el = $("announcementsList");
+      if (state.announcements.length === 0) {
+        el.className = "empty-state";
+        el.textContent = "No announcements published yet.";
+        return;
+      }
+      el.className = "";
+      el.innerHTML = state.announcements.map((a) => `
+        <div class="ann-item">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+            <strong>${esc(a.title)}</strong>
+            <div style="display:flex;gap:6px;">
+              <span class="badge ${a.severity === "critical" ? "badge-error" : (a.severity === "warning" ? "badge-warning" : "badge-info")}">${esc(a.severity || "info")}</span>
+              <span class="badge ${a.active ? "badge-success" : "badge-warning"}">${a.active ? "Active" : "Inactive"}</span>
+            </div>
+          </div>
+          <p style="font-size:13px;color:var(--text-sec);margin-bottom:10px;">${esc(a.body)}</p>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);">
+            <span>${esc(fmtTime(a.createdAt))}</span>
+            <div class="ann-actions">
+              <button class="btn btn-secondary btn-sm" data-edit-ann="${esc(a.id)}">Edit</button>
+              <button class="btn btn-secondary btn-sm" data-toggle-ann="${esc(a.id)}" data-next-active="${a.active ? "false" : "true"}">${a.active ? "Pause" : "Activate"}</button>
+              <button class="btn btn-danger btn-sm" data-del-ann="${esc(a.id)}">Delete</button>
+            </div>
+          </div>
+        </div>`).join("");
+
+      el.querySelectorAll("[data-edit-ann]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-edit-ann");
+          const item = state.announcements.find((a) => a.id === id);
+          if (!item) return;
+          $("annEditId").value = item.id;
+          $("annTitle").value = item.title || "";
+          $("annBody").value = item.body || "";
+          $("annSeverity").value = item.severity || "info";
+          $("annActive").value = item.active ? "true" : "false";
+          $("annFormTitle").textContent = "Edit Announcement";
+          $("annSubmitBtn").textContent = "Save Changes";
+          $("annCancelEditBtn").classList.remove("hidden");
+        });
+      });
+
+      el.querySelectorAll("[data-toggle-ann]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-toggle-ann");
+          const nextActive = btn.getAttribute("data-next-active") === "true";
+          btn.disabled = true;
+          try {
+            await updateDoc(doc(db, "systemAnnouncements", id), {
+              active: nextActive,
+              updatedBy: state.currentUser.uid,
+              updatedAt: serverTimestamp()
+            });
+            await writeAudit("announcement_toggled", `id=${id} active=${nextActive}`);
+            await loadAllData();
+            showAlert(`Announcement ${nextActive ? "activated" : "paused"}.`, "success");
+          } catch (err) {
+            btn.disabled = false;
+            showAlert(`Could not update announcement: ${err.message}`, "error");
+          }
+        });
+      });
+
+      el.querySelectorAll("[data-del-ann]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-del-ann");
+          btn.disabled = true;
+          try {
+            await deleteDoc(doc(db, "systemAnnouncements", id));
+            await writeAudit("announcement_deleted", `id=${id}`);
+            if ($("annEditId").value === id) resetAnnForm();
+            await loadAllData();
+            showAlert("Announcement deleted.", "success");
+          } catch (err) {
+            btn.disabled = false;
+            showAlert(`Could not delete announcement: ${err.message}`, "error");
+          }
+        });
+      });
+    }
+
+    function renderAudits() {
+      $("overviewAudits").className = state.audits.length ? "" : "empty-state";
+      $("overviewAudits").innerHTML = state.audits.length === 0
+        ? "No admin actions recorded yet."
+        : state.audits.slice(0, 6).map((a) => `
+          <div style="padding:9px 0;border-bottom:1px solid var(--border);font-size:13px;">
+            <strong>${esc(a.action)}</strong><br/>
+            <span style="color:var(--text-muted);font-size:12px;">${esc(fmtTime(a.timestamp))} &middot; ${esc(a.detail || "")}</span>
+          </div>`).join("");
+
+      $("auditBody").innerHTML = state.audits.length === 0
+        ? `<tr><td colspan="4" class="empty-state">No audit logs yet.</td></tr>`
+        : state.audits.map((a) => `
+          <tr>
+            <td><strong>${esc(a.action)}</strong></td>
+            <td class="mono">${esc(a.adminUid || "—")}</td>
+            <td>${esc(a.detail || "—")}</td>
+            <td>${esc(fmtTime(a.timestamp))}</td>
+          </tr>`).join("");
+    }
+
+    const tabMeta = {
+      overview: ["Overview", "Live operational metrics from Cloud Firestore (zero mock data)"],
+      users: ["Users", "Directory of DosePal account profiles (metadata only)"],
+      medications: ["Medications", "Collection-group overview without private clinical notes"],
+      reminders: ["VoiceCall Monitor", "Track attempt counts and confirm the 2-attempt retry invariant"],
+      doselogs: ["Dose Logs", "Confirmed intake records and audit-trailed corrections"],
+      inventory: ["Inventory", "Medication stock counts and low-stock monitoring"],
+      caregivers: ["Caregivers", "Owner-controlled caregiver grants and permission scopes"],
+      announcements: ["Announcements", "Publish, edit, toggle, or bulk-upload JSON platform notices"],
+      config: ["App Config", "Manage maintenance mode, minimum version, support email & banner"],
+      audit: ["Audit Logs", "Immutable append-only history of admin actions"],
+      rules: ["Security Rules", "Copy or download the exact firestore.rules, storage.rules & RTDB rules"]
+    };
+
+    function activateTab(name) {
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      $(`tab-${name}`).classList.remove("hidden");
+      $("pageTitle").textContent = tabMeta[name][0];
+      $("pageSubtitle").textContent = tabMeta[name][1];
+      $("sidebar").classList.remove("open");
+    }
+
+    const ruleMeta = {
+      firestore: { el: "rulesCode", file: "firestore.rules" },
+      storage: { el: "storageRulesCode", file: "storage.rules" },
+      database: { el: "databaseRulesCode", file: "database.rules.json" }
+    };
+    function activateRuleTab(key) {
+      state.activeRuleKey = key;
+      Object.entries(ruleMeta).forEach(([k, info]) => $(info.el).classList.toggle("hidden", k !== key));
+      document.querySelectorAll(".rules-tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.rule === key));
+    }
+
+    document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => activateTab(b.dataset.tab)));
+    document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => activateTab(b.dataset.goto)));
+    document.querySelectorAll(".rules-tab-btn").forEach((b) => b.addEventListener("click", () => activateRuleTab(b.dataset.rule)));
+    $("menuBtn").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+    $("refreshBtn").addEventListener("click", loadAllData);
+    $("annCancelEditBtn").addEventListener("click", resetAnnForm);
+
+    $("userSearch").addEventListener("input", renderUsers);
+    $("medSearch").addEventListener("input", renderMeds);
+    $("medStatusFilter").addEventListener("change", renderMeds);
+    $("reminderStateFilter").addEventListener("change", renderReminders);
+    $("logStatusFilter").addEventListener("change", renderLogs);
+    $("inventoryFilter").addEventListener("change", renderInventory);
+    $("caregiverStatusFilter").addEventListener("change", renderCaregivers);
+
+    // CSV & JSON exports
+    $("exportUsersCsv").addEventListener("click", () => exportCsv("dosepal-users.csv", ["UID", "Full Name", "Email", "Language", "Timezone", "Onboarding Complete"], state.users.map((u) => [u.id, u.fullName || "", u.email || "", u.preferredLanguage || "en", u.timezone || "UTC", u.onboardingCompleted ? "yes" : "no"])));
+    $("exportMedsCsv").addEventListener("click", () => exportCsv("dosepal-medications.csv", ["ID", "Name", "Dosage", "Unit", "Form", "VoiceCall", "Audio Version", "Status"], state.meds.map((m) => [m.id, m.name || "", m.dosage || "", m.dosageUnit || "", m.form || "", m.voiceCallEnabled ? "yes" : "no", m.audioVersion ?? 0, m.status || "active"])));
+    $("exportRemindersCsv").addEventListener("click", () => exportCsv("dosepal-voice-reminders.csv", ["ID", "State", "Attempt", "Retry Used", "Outcome", "Scheduled UTC"], state.reminders.map((r) => [r.id, r.state || "", r.attemptNumber ?? 1, r.retryUsed ? "yes" : "no", r.finalOutcome || "", fmtTime(r.scheduledUtc)])));
+    $("exportLogsCsv").addEventListener("click", () => exportCsv("dosepal-dose-logs.csv", ["ID", "Medication ID", "Status", "Corrected", "Previous Status", "Event Time", "Notes"], state.logs.map((l) => [l.id, l.medicationId || "", l.status || "", l.isCorrected ? "yes" : "no", l.correctedFromStatus || "", fmtTime(l.eventTimestamp), l.notes || ""])));
+    $("exportInventoryCsv").addEventListener("click", () => exportCsv("dosepal-inventory.csv", ["ID", "Medication ID", "Remaining", "Unit", "Threshold", "Units Per Dose", "Expiry"], state.inventory.map((i) => [i.id, i.medicationId || "", i.currentQuantity ?? 0, i.unitLabel || "units", i.lowStockThreshold ?? 5, i.unitsPerDose ?? 1, i.expiryDate ? fmtTime(i.expiryDate) : ""])));
+    $("exportCaregiversCsv").addEventListener("click", () => exportCsv("dosepal-caregivers.csv", ["ID", "Name", "Email", "Relationship", "Status", "Permissions", "Updated"], state.caregivers.map((c) => [c.id, c.caregiverName || "", c.caregiverEmail || "", c.relationship || "", c.status || "pending", Array.isArray(c.permissions) ? c.permissions.join(";") : "", fmtTime(c.updatedAt)])));
+    $("exportAuditCsv").addEventListener("click", () => exportCsv("dosepal-admin-audit-logs.csv", ["ID", "Action", "Admin UID", "Detail", "Timestamp"], state.audits.map((a) => [a.id, a.action || "", a.adminUid || "", a.detail || "", fmtTime(a.timestamp)])));
+    $("exportAnnJson").addEventListener("click", () => downloadFile("dosepal-announcements.json", JSON.stringify(state.announcements.map(({ title, body, severity, active }) => ({ title, body, severity, active })), null, 2), "application/json;charset=utf-8"));
+
+    // Announcement Create / Edit
+    $("announcementForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const editId = $("annEditId").value.trim();
+      const payload = {
+        title: $("annTitle").value.trim(),
+        body: $("annBody").value.trim(),
+        severity: $("annSeverity").value,
+        active: $("annActive").value === "true",
+        updatedBy: state.currentUser.uid,
+        updatedAt: serverTimestamp()
+      };
+      try {
+        if (editId) {
+          await updateDoc(doc(db, "systemAnnouncements", editId), payload);
+          await writeAudit("announcement_updated", `id=${editId} severity=${payload.severity} active=${payload.active}`);
+          showAlert("Announcement updated.", "success");
+        } else {
+          const ref = await addDoc(collection(db, "systemAnnouncements"), {
+            ...payload,
+            createdBy: state.currentUser.uid,
+            createdAt: serverTimestamp()
+          });
+          await writeAudit("announcement_created", `id=${ref.id} severity=${payload.severity} active=${payload.active}`);
+          showAlert("Announcement published.", "success");
+        }
+        resetAnnForm();
+        await loadAllData();
+      } catch (err) {
+        showAlert(`Could not save announcement: ${err.message}`, "error");
+      }
+    });
+
+    // Announcement JSON Upload
+    $("annUploadBtn").addEventListener("click", () => $("annUploadInput").click());
+    $("annUploadInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const items = Array.isArray(parsed) ? parsed : [parsed];
+        let uploaded = 0;
+        for (const item of items) {
+          const title = String(item?.title || "").trim().slice(0, 120);
+          const body = String(item?.body || "").trim().slice(0, 1000);
+          const severity = ["info", "warning", "critical"].includes(item?.severity) ? item.severity : "info";
+          const active = item?.active !== false;
+          if (!title || !body) continue;
+          await addDoc(collection(db, "systemAnnouncements"), {
+            title, body, severity, active,
+            createdBy: state.currentUser.uid,
+            updatedBy: state.currentUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+          uploaded++;
+        }
+        if (uploaded === 0) throw new Error("No valid announcement objects with title and body found.");
+        await writeAudit("announcements_uploaded_json", `count=${uploaded} file=${file.name}`);
+        await loadAllData();
+        showAlert(`Uploaded ${uploaded} announcement(s) from ${file.name}.`, "success");
+      } catch (err) {
+        showAlert(`JSON upload failed: ${err.message}`, "error");
+      }
+    });
+
+    // App Config Save / Upload / Download
+    $("configForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await setDoc(doc(db, "appConfig", "global"), {
+          maintenanceMode: $("cfgMaintenance").checked,
+          minAppVersion: $("cfgMinVersion").value.trim() || "0.1.0",
+          supportEmail: $("cfgSupportEmail").value.trim() || null,
+          announcementBanner: $("cfgBanner").value.trim() || null,
+          updatedBy: state.currentUser.uid,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+        await writeAudit("app_config_updated", `maintenance=${$("cfgMaintenance").checked}`);
+        await loadAllData();
+        showAlert("Global configuration saved.", "success");
+      } catch (err) {
+        showAlert(`Could not save config: ${err.message}`, "error");
+      }
+    });
+
+    $("cfgUploadBtn").addEventListener("click", () => $("cfgUploadInput").click());
+    $("cfgUploadInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const cfg = JSON.parse(await file.text());
+        $("cfgMaintenance").checked = Boolean(cfg.maintenanceMode);
+        $("cfgMinVersion").value = String(cfg.minAppVersion || "0.1.0").slice(0, 32);
+        $("cfgSupportEmail").value = String(cfg.supportEmail || "").slice(0, 160);
+        $("cfgBanner").value = String(cfg.announcementBanner || "").slice(0, 500);
+        showAlert(`Loaded ${file.name} into form. Review and click Save Configuration to publish.`, "info");
+      } catch (err) {
+        showAlert(`Could not parse config JSON: ${err.message}`, "error");
+      }
+    });
+
+    $("cfgDownloadBtn").addEventListener("click", () => {
+      downloadFile("dosepal-app-config.json", JSON.stringify({
+        maintenanceMode: $("cfgMaintenance").checked,
+        minAppVersion: $("cfgMinVersion").value.trim() || "0.1.0",
+        supportEmail: $("cfgSupportEmail").value.trim() || null,
+        announcementBanner: $("cfgBanner").value.trim() || null
+      }, null, 2), "application/json;charset=utf-8");
+    });
+
+    // Rules Copy & Download
+    $("copyActiveRuleBtn").addEventListener("click", async () => {
+      const info = ruleMeta[state.activeRuleKey];
+      try {
+        await navigator.clipboard.writeText($(info.el).textContent);
+        showAlert(`${info.file} copied to clipboard.`, "success");
+      } catch (err) {
+        showAlert(`Clipboard copy failed: ${err.message}. Select manually or click Download File.`, "warning");
+      }
+    });
+    $("downloadActiveRuleBtn").addEventListener("click", () => {
+      const info = ruleMeta[state.activeRuleKey];
+      downloadFile(info.file, $(info.el).textContent, "text/plain;charset=utf-8");
+    });
+
+    // Auth listeners
+    $("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setAuthError("");
+      $("loginBtn").disabled = true;
+      try {
+        await signInWithEmailAndPassword(auth, $("emailInput").value.trim(), $("passwordInput").value);
+      } catch (err) {
+        setAuthError(err.message || "Sign-in failed.");
+      } finally {
+        $("loginBtn").disabled = false;
+      }
+    });
+    $("signOutBtn").addEventListener("click", () => signOut(auth));
+    $("deniedSignOutBtn").addEventListener("click", () => signOut(auth));
+    $("recheckBtn").addEventListener("click", async () => {
+      if (auth.currentUser) await handleSignedIn(auth.currentUser);
+    });
+
+    async function handleSignedIn(user) {
+      state.currentUser = user;
+      let isAdmin = false;
+      try {
+        isAdmin = await verifyAdminRole(user);
+      } catch (err) {
+        setAuthError(`Could not verify admin privileges: ${err.message || err}`);
+        return;
+      }
+      if (!isAdmin) {
+        $("authView").classList.remove("hidden");
+        $("appShell").classList.add("hidden");
+        $("loginForm").classList.add("hidden");
+        $("deniedPanel").classList.remove("hidden");
+        $("deniedUid").textContent = user.uid;
+        return;
+      }
+      $("adminEmailLabel").textContent = user.email || user.uid;
+      $("authView").classList.add("hidden");
+      $("appShell").classList.remove("hidden");
+      await loadAllData();
+    }
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        handleSignedIn(user);
+      } else {
+        state.currentUser = null;
+        $("authView").classList.remove("hidden");
+        $("appShell").classList.add("hidden");
+        $("loginForm").classList.remove("hidden");
+        $("deniedPanel").classList.add("hidden");
+        setAuthError("");
+      }
+    });
+  </script>
+</body>
+</html>

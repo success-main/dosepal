@@ -60,7 +60,7 @@ jobs:
             exit 1
           fi
           printf '%s' "$FIREBASE_SA_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
-          firebase deploy --project dosepal-d7821 --only firestore:rules,firestore:indexes,storage --non-interactive
+          firebase deploy --project dosepal-d7821 --only firestore:rules,firestore:indexes,storage,database --non-interactive
           rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
 
       - name: Deploy Flutter Web to Firebase Hosting

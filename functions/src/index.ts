@@ -171,12 +171,32 @@ export const processWebReminderRetries = onSchedule(
 
       if (tokens.length === 0) continue;
 
-      // Privacy-safe notification payload (never expose diagnosis/drug names by default).
+      // Privacy-safe high-priority notification payload (never expose diagnosis/drug names by default).
       await admin.messaging().sendEachForMulticast({
         tokens,
         notification: {
-          title: "DosePal Follow-Up Reminder",
-          body: "Final reminder attempt (2 of 2). Open DosePal to respond.",
+          title: "DosePal Follow-Up Call (2 of 2)",
+          body: "Final reminder attempt (2 of 2). Tap to answer DosePal VoiceCall™.",
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "dosepal_voice_reminders_v2",
+            sound: "dosepal_ringtone",
+            priority: "max",
+            visibility: "private",
+          },
+        },
+        apns: {
+          headers: {
+            "apns-priority": "10",
+          },
+          payload: {
+            aps: {
+              sound: "default",
+              "interruption-level": "time-sensitive",
+            },
+          },
         },
         data: {
           reminderId: docSnap.id,
