@@ -7,6 +7,7 @@ import '../../../core/providers/app_providers.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../voice_call/domain/reminder_state_machine.dart';
 import '../../voice_call/domain/voice_script_builder.dart';
@@ -54,12 +55,17 @@ class MedicationDetailScreen extends ConsumerWidget {
     final user = ref.read(sessionProvider).user;
     if (user == null) return;
     final settings = ref.read(activeSettingsProvider).asData?.value;
+    final profile = ref.read(activeProfileProvider).asData?.value;
+    final tzId = (profile != null &&
+            TimezoneHelper.isValidTimezone(profile.timezone))
+        ? profile.timezone
+        : TimezoneHelper.currentTimezoneId;
     final reminder = await ref.read(clinicalDaoProvider).createOrLoadVoiceReminder(
           uid: user.uid,
           medication: med,
           scheduleId: 'manual_${med.id}',
           scheduledUtc: DateTime.now().toUtc(),
-          timezoneId: 'UTC',
+          timezoneId: tzId,
           retryAllowed: settings?.retryNotificationEnabled ?? true,
         );
     if (context.mounted) {

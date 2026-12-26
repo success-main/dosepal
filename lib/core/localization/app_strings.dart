@@ -53,18 +53,35 @@ class AppStrings {
     'UTC',
     'Africa/Lagos',
     'Africa/Accra',
+    'Africa/Cairo',
     'Africa/Nairobi',
     'Africa/Johannesburg',
     'Europe/London',
     'Europe/Paris',
+    'Europe/Berlin',
+    'Europe/Madrid',
     'America/New_York',
+    'America/Toronto',
     'America/Chicago',
     'America/Denver',
     'America/Los_Angeles',
+    'America/Sao_Paulo',
     'Asia/Dubai',
     'Asia/Kolkata',
     'Asia/Singapore',
+    'Asia/Tokyo',
+    'Australia/Sydney',
   ];
+
+  /// Returns [commonTimezones] plus [current] when it is a valid IANA zone
+  /// not already listed, so dropdowns never silently reset valid timezones.
+  static List<String> timezoneOptionsIncluding(String current) {
+    final trimmed = current.trim();
+    if (trimmed.isEmpty || commonTimezones.contains(trimmed)) {
+      return commonTimezones;
+    }
+    return [trimmed, ...commonTimezones];
+  }
 
   static const String medicalDisclaimer =
       'DosePal is a medication tracking and reminder tool. It does not '

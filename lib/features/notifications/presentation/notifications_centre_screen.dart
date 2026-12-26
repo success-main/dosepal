@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/notifications/reminder_notification_service.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 
 class NotificationsCentreScreen extends ConsumerStatefulWidget {
@@ -16,12 +18,43 @@ class NotificationsCentreScreen extends ConsumerStatefulWidget {
 }
 
 class _NotificationsCentreScreenState
-    extends ConsumerState<NotificationsCentreScreen> {
+    extends ConsumerState<NotificationsCentreScreen>
+    with WidgetsBindingObserver {
   String? _permissionNote;
+  NotificationReliabilityStatus? _androidStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(_refreshStatus);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshStatus();
+    }
+  }
+
+  Future<void> _refreshStatus() async {
+    final status = await ref
+        .read(reminderNotificationServiceProvider)
+        .checkReliabilityStatus();
+    if (!mounted) return;
+    setState(() => _androidStatus = status);
+  }
 
   Future<void> _requestPermissions() async {
     final report =
         await ref.read(reminderNotificationServiceProvider).requestPermissions();
+    await _refreshStatus();
     if (!mounted) return;
     setState(() => _permissionNote = report.note);
   }
@@ -48,13 +81,19 @@ class _NotificationsCentreScreenState
 
     final med = activeMed.first;
     final notifSvc = ref.read(reminderNotificationServiceProvider);
-    await notifSvc.requestPermissions();
+    await notifSvc.ensurePermissionsOnSave();
+    await _refreshStatus();
+    final profile = ref.read(activeProfileProvider).asData?.value;
+    final tzId = (profile != null &&
+            TimezoneHelper.isValidTimezone(profile.timezone))
+        ? profile.timezone
+        : TimezoneHelper.currentTimezoneId;
     final reminder = await ref.read(clinicalDaoProvider).createOrLoadVoiceReminder(
           uid: user.uid,
           medication: med,
           scheduleId: 'instant_${med.id}',
           scheduledUtc: DateTime.now().toUtc(),
-          timezoneId: 'UTC',
+          timezoneId: tzId,
           retryAllowed: settings?.retryNotificationEnabled ?? true,
         );
 
@@ -140,6 +179,57 @@ class _NotificationsCentreScreenState
                       ],
                     ),
                   ),
+                  if (!caps.isWeb && caps.supportsExactAlarms && _androidStatus != null) ...[
+                    const SizedBox(height: DosePalSpacing.md),
+                    DosePalCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Closed-App Ringing Readiness (Android)',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Enable all four items below so DosePal VoiceCall™ rings reliably even when the app is closed and the screen is locked.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: DosePalSpacing.sm),
+                          _ReliabilityRow(
+                            label: 'Notifications Allowed',
+                            ok: _androidStatus!.notificationsEnabled,
+                            onFix: () => ref
+                                .read(reminderNotificationServiceProvider)
+                                .openAppNotificationSettings(),
+                          ),
+                          const Divider(),
+                          _ReliabilityRow(
+                            label: 'Exact Alarms Enabled',
+                            ok: _androidStatus!.exactAlarmsAllowed,
+                            onFix: () => ref
+                                .read(reminderNotificationServiceProvider)
+                                .openExactAlarmSettings(),
+                          ),
+                          const Divider(),
+                          _ReliabilityRow(
+                            label: 'Full-Screen Lock-Screen Call',
+                            ok: _androidStatus!.fullScreenIntentAllowed,
+                            onFix: () => ref
+                                .read(reminderNotificationServiceProvider)
+                                .openFullScreenIntentSettings(),
+                          ),
+                          const Divider(),
+                          _ReliabilityRow(
+                            label: 'Unrestricted Battery (Don’t Kill App)',
+                            ok: _androidStatus!.ignoringBatteryOptimizations,
+                            onFix: () => ref
+                                .read(reminderNotificationServiceProvider)
+                                .openBatteryOptimizationSettings(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: DosePalSpacing.md),
                   if (announcements.isNotEmpty) ...[
                     Text(
@@ -229,6 +319,48 @@ class _NotificationsCentreScreenState
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ReliabilityRow extends StatelessWidget {
+  const _ReliabilityRow({
+    required this.label,
+    required this.ok,
+    required this.onFix,
+  });
+
+  final String label;
+  final bool ok;
+  final VoidCallback onFix;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.dpColors;
+    return Row(
+      children: [
+        Icon(
+          ok ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+          color: ok ? colors.success : colors.warningText,
+          size: 20,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+        ),
+        if (!ok)
+          TextButton(
+            onPressed: onFix,
+            child: const Text('Enable'),
+          )
+        else
+          Text(
+            'Ready',
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: colors.success,
+                ),
+          ),
+      ],
     );
   }
 }

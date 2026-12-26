@@ -8,6 +8,7 @@ import '../../../core/localization/app_strings.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_logo.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../auth/domain/validators.dart';
@@ -78,16 +79,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
-  String _detectInitialTimezone() {
-    final name = DateTime.now().timeZoneName;
-    if (AppStrings.commonTimezones.contains(name)) return name;
-    if (name == 'WAT') return 'Africa/Lagos';
-    if (name == 'GMT') return 'Europe/London';
-    if (name == 'BST') return 'Europe/London';
-    if (name == 'CST' || name == 'CDT') return 'America/Chicago';
-    if (name == 'EST' || name == 'EDT') return 'America/New_York';
-    return 'UTC';
-  }
+  String _detectInitialTimezone() => TimezoneHelper.detectDeviceTimezone();
 
   @override
   void dispose() {
@@ -541,19 +533,31 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: DosePalSpacing.md),
-              DropdownButtonFormField<String>(
-                initialValue: AppStrings.commonTimezones.contains(_timezone)
-                    ? _timezone
-                    : 'UTC',
-                decoration: const InputDecoration(
-                  labelText: 'Time zone',
-                  prefixIcon: Icon(Icons.public_rounded),
-                ),
-                items: AppStrings.commonTimezones
-                    .map((tz) => DropdownMenuItem(value: tz, child: Text(tz)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => _timezone = v);
+              Builder(
+                builder: (context) {
+                  final options =
+                      AppStrings.timezoneOptionsIncluding(_timezone);
+                  final selectedTz = options.contains(_timezone)
+                      ? _timezone
+                      : TimezoneHelper.currentTimezoneId;
+                  return DropdownButtonFormField<String>(
+                    key: ValueKey('onboard_tz_$selectedTz'),
+                    initialValue: options.contains(selectedTz)
+                        ? selectedTz
+                        : options.first,
+                    decoration: const InputDecoration(
+                      labelText: 'Time zone',
+                      prefixIcon: Icon(Icons.public_rounded),
+                    ),
+                    items: options
+                        .map(
+                          (tz) => DropdownMenuItem(value: tz, child: Text(tz)),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _timezone = v);
+                    },
+                  );
                 },
               ),
             ],

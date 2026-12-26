@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -62,6 +63,26 @@ class NotificationPermissionReport {
   final String note;
 }
 
+class NotificationReliabilityStatus {
+  const NotificationReliabilityStatus({
+    required this.notificationsEnabled,
+    required this.exactAlarmsAllowed,
+    required this.fullScreenIntentAllowed,
+    required this.ignoringBatteryOptimizations,
+  });
+
+  final bool notificationsEnabled;
+  final bool exactAlarmsAllowed;
+  final bool fullScreenIntentAllowed;
+  final bool ignoringBatteryOptimizations;
+
+  bool get allOptimal =>
+      notificationsEnabled &&
+      exactAlarmsAllowed &&
+      fullScreenIntentAllowed &&
+      ignoringBatteryOptimizations;
+}
+
 /// Platform-adaptive background/closed-app reminder scheduler.
 /// - Android: High-priority alarm-stream channel (`dosepal_voice_reminders_v2`),
 ///   looping `FLAG_INSISTENT` ringtone, lock-screen full-screen intent where
@@ -73,6 +94,9 @@ class NotificationPermissionReport {
 class ReminderNotificationService {
   ReminderNotificationService({FlutterLocalNotificationsPlugin? plugin})
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+
+  static const MethodChannel _callWindowChannel =
+      MethodChannel('com.dosepal.dosepal/call_window');
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
@@ -203,6 +227,96 @@ class ReminderNotificationService {
       fullScreenIntentEligible: false,
       note: 'Desktop builds do not schedule background OS medication alarms.',
     );
+  }
+
+  /// Requests the inline OS notification permission prompt when a user saves
+  /// a VoiceCall™ reminder, then returns live Android reliability status
+  /// without stacking multiple System Settings activities on top of the save flow.
+  Future<NotificationReliabilityStatus> ensurePermissionsOnSave() async {
+    if (!kIsWeb && _initialized) {
+      try {
+        if (defaultTargetPlatform == TargetPlatform.android) {
+          final android = _plugin.resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+          final notifOn = await android?.areNotificationsEnabled() ?? false;
+          if (!notifOn) {
+            await android?.requestNotificationsPermission();
+          }
+        } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+          final ios = _plugin.resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin>();
+          await ios?.requestPermissions(
+            alert: true,
+            badge: true,
+            sound: true,
+          );
+        }
+      } catch (e) {
+        AppLogger.warning(
+          'ReminderNotificationService',
+          'Automatic permission check skipped',
+          e,
+        );
+      }
+    }
+    return checkReliabilityStatus();
+  }
+
+  /// Reads live Android closed-app ringing readiness (notifications, exact
+  /// alarms, full-screen lock-screen intent, and battery optimization state).
+  Future<NotificationReliabilityStatus> checkReliabilityStatus() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return const NotificationReliabilityStatus(
+        notificationsEnabled: false,
+        exactAlarmsAllowed: false,
+        fullScreenIntentAllowed: false,
+        ignoringBatteryOptimizations: false,
+      );
+    }
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    bool notif = true;
+    bool exact = true;
+    bool fullScreen = true;
+    bool batteryUnrestricted = false;
+    try {
+      notif = await android?.areNotificationsEnabled() ?? true;
+      exact = await android?.canScheduleExactNotifications() ?? true;
+    } catch (_) {}
+    try {
+      final raw = await _callWindowChannel
+          .invokeMapMethod<String, dynamic>('checkCallReliability');
+      if (raw != null) {
+        notif = raw['notificationsEnabled'] == true;
+        fullScreen = raw['fullScreenIntentAllowed'] == true;
+        batteryUnrestricted = raw['ignoringBatteryOptimizations'] == true;
+      }
+    } catch (_) {}
+    return NotificationReliabilityStatus(
+      notificationsEnabled: notif,
+      exactAlarmsAllowed: exact,
+      fullScreenIntentAllowed: fullScreen,
+      ignoringBatteryOptimizations: batteryUnrestricted,
+    );
+  }
+
+  Future<void> openBatteryOptimizationSettings() =>
+      _invokeSettings('openBatteryOptimizationSettings');
+
+  Future<void> openAppNotificationSettings() =>
+      _invokeSettings('openAppNotificationSettings');
+
+  Future<void> openExactAlarmSettings() =>
+      _invokeSettings('openExactAlarmSettings');
+
+  Future<void> openFullScreenIntentSettings() =>
+      _invokeSettings('openFullScreenIntentSettings');
+
+  Future<void> _invokeSettings(String method) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _callWindowChannel.invokeMethod<void>(method);
+    } catch (_) {}
   }
 
   /// Displays an immediate high-priority VoiceCall™ notification with looping

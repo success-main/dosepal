@@ -10,6 +10,7 @@ import '../../../core/router/app_routes.dart';
 import '../../../core/sync/sync_engine.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../scheduling/domain/schedule_engine.dart';
 import '../../scheduling/domain/schedule_models.dart';
@@ -95,7 +96,7 @@ class DashboardScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${DateFormat.yMMMMEEEEd().format(now)} · ${profile?.timezone ?? 'UTC'}',
+                          '${DateFormat.yMMMMEEEEd().format(now)} · ${profile?.timezone ?? TimezoneHelper.currentTimezoneId}',
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
@@ -569,7 +570,7 @@ class _NextMedicationHeroCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   hasNext
-                      ? 'Next due ${DateFormat.MMMd().add_jm().format(nextOccurrence!.scheduledUtc.toLocal())} (${nextOccurrence!.timezoneId})'
+                      ? 'Next due ${TimezoneHelper.formatDateTimeInTimezone(nextOccurrence!.scheduledUtc, nextOccurrence!.timezoneId)}'
                       : 'Add your medications and confirmed instructions to build your offline-first reminder timeline.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: DosePalColors.darkTextPrimary,

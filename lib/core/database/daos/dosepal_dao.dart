@@ -595,7 +595,8 @@ class DosePalDao {
             .where((l) => l.status == 'missedReminder' || l.status == 'notTaken')
             .length;
         final totalLogged7Days = logs.where((l) {
-          final cutoff = startOfToday.subtract(const Duration(days: 6));
+          final cutoff =
+              DateTime(nowLocal.year, nowLocal.month, nowLocal.day - 6);
           return !l.eventTimestampUtc.toLocal().isBefore(cutoff);
         }).toList();
 
@@ -607,8 +608,12 @@ class DosePalDao {
             : (taken7Days / totalLogged7Days.length) * 100.0;
 
         final dailyBuckets = List<DailyActivityBucket>.generate(7, (idx) {
-          final day = startOfToday.subtract(Duration(days: 6 - idx));
-          final nextDay = day.add(const Duration(days: 1));
+          final day = DateTime(
+            nowLocal.year,
+            nowLocal.month,
+            nowLocal.day - (6 - idx),
+          );
+          final nextDay = DateTime(day.year, day.month, day.day + 1);
           final dayLogs = logs.where((l) {
             final t = l.eventTimestampUtc.toLocal();
             return !t.isBefore(day) && t.isBefore(nextDay);

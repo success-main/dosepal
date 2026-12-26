@@ -10,6 +10,7 @@ import 'core/providers/app_providers.dart';
 import 'core/router/app_router.dart';
 import 'core/router/app_routes.dart';
 import 'core/theme/dosepal_theme.dart';
+import 'core/time/timezone_helper.dart';
 import 'features/voice_call/domain/reminder_state_machine.dart';
 
 /// Root DosePal application widget integrating Riverpod theme, accessibility
@@ -66,13 +67,18 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
         final med = await dao.getMedication(user.uid, medId);
         if (med != null) {
           final settings = await ref.read(dosePalDaoProvider).getSettings(user.uid);
+          final profile = await ref.read(dosePalDaoProvider).getProfile(user.uid);
           final parsed = _parseScheduledFromReminderId(reminderId);
+          final tzId = (profile != null &&
+                  TimezoneHelper.isValidTimezone(profile.timezone))
+              ? profile.timezone
+              : TimezoneHelper.currentTimezoneId;
           await dao.createOrLoadVoiceReminder(
             uid: user.uid,
             medication: med,
             scheduleId: parsed.$1 ?? 'manual_${med.id}',
             scheduledUtc: parsed.$2 ?? DateTime.now().toUtc(),
-            timezoneId: 'UTC',
+            timezoneId: tzId,
             retryAllowed: settings?.retryNotificationEnabled ?? true,
           );
         }
@@ -231,6 +237,17 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
     });
     ref.listen(schedulesProvider, (_, _) {
       unawaited(rescheduleAllUpcomingReminders(ref));
+    });
+    ref.listen(activeSettingsProvider, (previous, next) {
+      final prev = previous?.asData?.value;
+      final curr = next.asData?.value;
+      if (curr == null) return;
+      if (prev == null ||
+          prev.privacyMode != curr.privacyMode ||
+          prev.retryNotificationEnabled != curr.retryNotificationEnabled ||
+          prev.voiceCallEnabled != curr.voiceCallEnabled) {
+        unawaited(rescheduleAllUpcomingReminders(ref));
+      }
     });
 
     // Deliver any cold-launch or background-tap VoiceCall™ route once ready.

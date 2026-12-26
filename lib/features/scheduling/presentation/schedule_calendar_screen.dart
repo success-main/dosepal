@@ -7,6 +7,7 @@ import '../../../core/providers/app_providers.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../scheduling/domain/schedule_engine.dart';
 import '../../scheduling/domain/schedule_models.dart';
@@ -32,11 +33,20 @@ class _ScheduleCalendarScreenState
         DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
     switch (_mode) {
       case _CalendarViewMode.day:
-        return (dayStart, dayStart.add(const Duration(days: 1)));
+        return (
+          dayStart,
+          DateTime(dayStart.year, dayStart.month, dayStart.day + 1),
+        );
       case _CalendarViewMode.week:
-        final weekStart =
-            dayStart.subtract(Duration(days: dayStart.weekday - 1));
-        return (weekStart, weekStart.add(const Duration(days: 7)));
+        final weekStart = DateTime(
+          dayStart.year,
+          dayStart.month,
+          dayStart.day - (dayStart.weekday - 1),
+        );
+        return (
+          weekStart,
+          DateTime(weekStart.year, weekStart.month, weekStart.day + 7),
+        );
       case _CalendarViewMode.month:
         final monthStart = DateTime(_selectedDate.year, _selectedDate.month, 1);
         final monthEnd =
@@ -49,10 +59,18 @@ class _ScheduleCalendarScreenState
     setState(() {
       switch (_mode) {
         case _CalendarViewMode.day:
-          _selectedDate = _selectedDate.add(Duration(days: delta));
+          _selectedDate = DateTime(
+            _selectedDate.year,
+            _selectedDate.month,
+            _selectedDate.day + delta,
+          );
           break;
         case _CalendarViewMode.week:
-          _selectedDate = _selectedDate.add(Duration(days: delta * 7));
+          _selectedDate = DateTime(
+            _selectedDate.year,
+            _selectedDate.month,
+            _selectedDate.day + (delta * 7),
+          );
           break;
         case _CalendarViewMode.month:
           _selectedDate = DateTime(
@@ -116,7 +134,7 @@ class _ScheduleCalendarScreenState
     final rangeLabel = switch (_mode) {
       _CalendarViewMode.day => DateFormat.yMMMMEEEEd().format(startLocal),
       _CalendarViewMode.week =>
-        '${DateFormat.MMMd().format(startLocal)} – ${DateFormat.MMMd().format(endLocal.subtract(const Duration(days: 1)))}',
+        '${DateFormat.MMMd().format(startLocal)} – ${DateFormat.MMMd().format(DateTime(endLocal.year, endLocal.month, endLocal.day - 1))}',
       _CalendarViewMode.month => DateFormat.yMMMM().format(startLocal),
     };
 
@@ -292,16 +310,20 @@ class _ScheduleCalendarScreenState
                                 child: Column(
                                   children: [
                                     Text(
-                                      DateFormat.jm()
-                                          .format(occ.scheduledUtc.toLocal()),
+                                      TimezoneHelper.formatTimeInTimezone(
+                                        occ.scheduledUtc,
+                                        occ.timezoneId,
+                                      ),
                                       style: theme.textTheme.labelLarge
                                           ?.copyWith(
                                         color: theme.colorScheme.primary,
                                       ),
                                     ),
                                     Text(
-                                      DateFormat.MMMd()
-                                          .format(occ.scheduledUtc.toLocal()),
+                                      TimezoneHelper.formatShortDateInTimezone(
+                                        occ.scheduledUtc,
+                                        occ.timezoneId,
+                                      ),
                                       style: theme.textTheme.labelSmall,
                                     ),
                                   ],
@@ -317,7 +339,12 @@ class _ScheduleCalendarScreenState
                                       style: theme.textTheme.titleMedium,
                                     ),
                                     Text(
-                                      '${occ.dosageSummary} · ${occ.timezoneId}',
+                                      TimezoneHelper.isDifferentFromLocalTimezone(
+                                        occ.scheduledUtc,
+                                        occ.timezoneId,
+                                      )
+                                          ? '${occ.dosageSummary} · ${occ.timezoneId} (${DateFormat.jm().format(occ.scheduledUtc.toLocal())} local)'
+                                          : '${occ.dosageSummary} · ${occ.timezoneId}',
                                       style: theme.textTheme.bodySmall,
                                     ),
                                   ],

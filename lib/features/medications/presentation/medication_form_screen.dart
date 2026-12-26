@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,9 +7,12 @@ import 'package:intl/intl.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/localization/app_strings.dart';
+import '../../../core/notifications/reminder_notification_service.dart';
 import '../../../core/providers/app_providers.dart';
+import '../../../core/router/app_routes.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../scheduling/domain/schedule_engine.dart';
 import '../../scheduling/domain/schedule_models.dart';
@@ -66,7 +71,10 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
   String _dosageUnit = 'mg';
   String _form = 'tablet';
   String _route = 'Oral';
-  DateTime _startDate = DateTime.now();
+  DateTime _startDate = () {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }();
   DateTime? _endDate;
   DateTime? _expiryDate;
   bool _isOngoing = true;
@@ -76,7 +84,7 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
   ScheduleType _scheduleType = ScheduleType.onceDaily;
   List<ClockTime> _times = [const ClockTime(hour: 8, minute: 0)];
   Set<int> _weekdays = {1, 2, 3, 4, 5, 6, 7};
-  String _timezone = 'UTC';
+  String _timezone = TimezoneHelper.currentTimezoneId;
 
   bool _loadedExisting = false;
   bool _saving = false;
@@ -86,7 +94,11 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
   void initState() {
     super.initState();
     final profile = ref.read(activeProfileProvider).asData?.value;
-    if (profile != null) _timezone = profile.timezone;
+    if (profile != null && TimezoneHelper.isValidTimezone(profile.timezone)) {
+      _timezone = profile.timezone;
+    } else {
+      _timezone = TimezoneHelper.currentTimezoneId;
+    }
     if (widget.medicationId != null) {
       Future.microtask(_loadExisting);
     }
@@ -124,15 +136,14 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
       _clinicianCtrl.text = med.clinician ?? '';
       _pharmacyCtrl.text = med.pharmacy ?? '';
       _notesCtrl.text = med.notes ?? '';
-      _startDate = med.startDate.toLocal();
-      _endDate = med.endDate?.toLocal();
-      _isOngoing = med.isOngoing;
       _voiceCallEnabled = med.voiceCallEnabled;
       if (schedule != null) {
         _scheduleType = schedule.scheduleType;
         _times = [...schedule.times];
         _weekdays = {...schedule.weekdays};
-        _timezone = schedule.timezoneId;
+        _timezone = TimezoneHelper.isValidTimezone(schedule.timezoneId)
+            ? schedule.timezoneId
+            : TimezoneHelper.currentTimezoneId;
         if (schedule.intervalHours != null) {
           _intervalHoursCtrl.text = schedule.intervalHours.toString();
         }
@@ -140,6 +151,15 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
           _dayOfMonthCtrl.text = schedule.dayOfMonth.toString();
         }
       }
+      final anchorStartUtc =
+          (schedule?.scheduleType == ScheduleType.oneTime &&
+                  schedule?.oneTimeUtc != null)
+              ? schedule!.oneTimeUtc!
+              : med.startDate;
+      _startDate = TimezoneHelper.utcToWallClockDate(anchorStartUtc, _timezone);
+      _endDate = med.endDate == null
+          ? null
+          : TimezoneHelper.utcToWallClockDate(med.endDate!, _timezone);
       if (inv != null) {
         _qtyCtrl.text = inv.currentQuantity.toStringAsFixed(0);
         _thresholdCtrl.text = inv.lowStockThreshold.toStringAsFixed(0);
@@ -205,6 +225,58 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
       setState(() => _error = 'Add at least one scheduled reminder time.');
       return;
     }
+    if (_scheduleType == ScheduleType.everyHours) {
+      final hrs = int.tryParse(_intervalHoursCtrl.text.trim());
+      if (hrs == null || hrs < 1 || hrs > 168) {
+        setState(
+          () => _error = 'Enter a repeat interval between 1 and 168 hours.',
+        );
+        return;
+      }
+    }
+    if (_scheduleType == ScheduleType.monthly) {
+      final dom = int.tryParse(_dayOfMonthCtrl.text.trim());
+      if (dom == null || dom < 1 || dom > 31) {
+        setState(() => _error = 'Enter a day of month between 1 and 31.');
+        return;
+      }
+    }
+    final normalizedStartDay =
+        DateTime(_startDate.year, _startDate.month, _startDate.day);
+    if (!_isOngoing) {
+      if (_endDate == null) {
+        setState(
+          () => _error = 'Select an end date or turn on Ongoing.',
+        );
+        return;
+      }
+      final normalizedEndDay =
+          DateTime(_endDate!.year, _endDate!.month, _endDate!.day);
+      if (normalizedEndDay.isBefore(normalizedStartDay)) {
+        setState(
+          () => _error = 'End date cannot be earlier than the start date.',
+        );
+        return;
+      }
+    }
+    final safeTz = TimezoneHelper.isValidTimezone(_timezone)
+        ? _timezone
+        : TimezoneHelper.currentTimezoneId;
+    final computedOneTimeUtc = _scheduleType == ScheduleType.oneTime
+        ? TimezoneHelper.wallClockToUtc(
+            normalizedStartDay,
+            _times.first,
+            safeTz,
+          )
+        : null;
+    if (computedOneTimeUtc != null &&
+        computedOneTimeUtc.isBefore(DateTime.now().toUtc())) {
+      setState(
+        () => _error =
+            'One-time reminder time has already passed. Pick a future date or time.',
+      );
+      return;
+    }
 
     setState(() {
       _saving = true;
@@ -232,8 +304,11 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
             form: _form,
             route: _route,
             instructions: _instructionsCtrl.text,
-            startDate: _startDate,
-            endDate: _endDate,
+            startDate:
+                TimezoneHelper.normalizeStartOfDayUtc(normalizedStartDay, safeTz),
+            endDate: _isOngoing
+                ? null
+                : TimezoneHelper.normalizeEndOfDayUtc(_endDate!, safeTz),
             isOngoing: _isOngoing,
             voiceCallEnabled: _voiceCallEnabled,
             clinician: _clinicianCtrl.text,
@@ -249,16 +324,8 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
             weekdays: _weekdays.toList()..sort(),
             intervalHours: int.tryParse(_intervalHoursCtrl.text.trim()),
             dayOfMonth: int.tryParse(_dayOfMonthCtrl.text.trim()),
-            oneTimeDateUtc: _scheduleType == ScheduleType.oneTime
-                ? DateTime(
-                    _startDate.year,
-                    _startDate.month,
-                    _startDate.day,
-                    _times.first.hour,
-                    _times.first.minute,
-                  ).toUtc()
-                : null,
-            timezoneId: _timezone,
+            oneTimeDateUtc: computedOneTimeUtc,
+            timezoneId: safeTz,
             initialQuantity: double.tryParse(_qtyCtrl.text.trim()),
             lowStockThreshold: double.tryParse(_thresholdCtrl.text.trim()),
             unitsPerDose: double.tryParse(_unitsPerDoseCtrl.text.trim()),
@@ -266,6 +333,14 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
             enqueueSync: user.isCloudAuthenticated,
           );
 
+      // Request inline notification permission when VoiceCall™ reminders are
+      // enabled, without interrupting save with stacked Settings activities.
+      NotificationReliabilityStatus? androidStatus;
+      if (_voiceCallEnabled) {
+        androidStatus = await ref
+            .read(reminderNotificationServiceProvider)
+            .ensurePermissionsOnSave();
+      }
       // Refresh the rolling 72-hour native OS alarm window (max 24 cycles)
       // so reminders keep ringing even when the app is closed.
       await rescheduleAllUpcomingReminders(ref);
@@ -275,19 +350,20 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
           .where((c) => c.medicationId == medId)
           .cast<MedicationScheduleConfig?>()
           .firstWhere((_) => true, orElse: () => null);
+      ScheduledOccurrence? nextReminder;
       if (targetConfig != null) {
-        final next = ScheduleEngine.nextOccurrence(
+        nextReminder = ScheduleEngine.nextOccurrence(
           [targetConfig],
           fromUtc: DateTime.now().toUtc(),
         );
-        if (next != null) {
+        if (nextReminder != null) {
           final med = await ref.read(clinicalDaoProvider).getMedication(user.uid, medId);
           if (med != null) {
             await ref.read(clinicalDaoProvider).createOrLoadVoiceReminder(
                   uid: user.uid,
                   medication: med,
                   scheduleId: targetConfig.scheduleId,
-                  scheduledUtc: next.scheduledUtc,
+                  scheduledUtc: nextReminder.scheduledUtc,
                   timezoneId: targetConfig.timezoneId,
                   retryAllowed: settings?.retryNotificationEnabled ?? true,
                 );
@@ -296,13 +372,30 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
       }
 
       if (mounted) {
+        final needsAndroidSetup = _voiceCallEnabled &&
+            !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            androidStatus != null &&
+            !androidStatus.allOptimal;
+        final router = GoRouter.of(context);
+        final nextSummary = nextReminder == null
+            ? ''
+            : ' Next reminder: ${TimezoneHelper.formatDateTimeInTimezone(nextReminder.scheduledUtc, nextReminder.timezoneId)}.';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              widget.medicationId == null
-                  ? 'Medication & reminder schedule saved.'
-                  : 'Medication updated.',
+              needsAndroidSetup
+                  ? 'Saved.$nextSummary Enable exact alarms, full-screen call & unrestricted battery for closed-app ringing.'
+                  : (widget.medicationId == null
+                      ? 'Medication & reminder schedule saved.$nextSummary'
+                      : 'Medication updated.$nextSummary'),
             ),
+            action: needsAndroidSetup
+                ? SnackBarAction(
+                    label: 'Setup',
+                    onPressed: () => router.push(AppRoutes.notifications),
+                  )
+                : null,
           ),
         );
         context.pop();
@@ -701,7 +794,9 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
                             children: [
                               for (var i = 0; i < _times.length; i++)
                                 InputChip(
-                                  label: Text(_times[i].toHhMm()),
+                                  label: Text(
+                                    TimezoneHelper.formatClockTime12h(_times[i]),
+                                  ),
                                   onPressed: () => _pickTime(replaceIndex: i),
                                   onDeleted: _times.length > 1
                                       ? () => setState(() => _times.removeAt(i))
@@ -715,24 +810,33 @@ class _MedicationFormScreenState extends ConsumerState<MedicationFormScreen> {
                             ],
                           ),
                           const SizedBox(height: DosePalSpacing.md),
-                          DropdownButtonFormField<String>(
-                            initialValue:
-                                AppStrings.commonTimezones.contains(_timezone)
-                                    ? _timezone
-                                    : 'UTC',
-                            decoration: const InputDecoration(
-                              labelText: 'Schedule time zone',
-                            ),
-                            items: AppStrings.commonTimezones
-                                .map(
-                                  (tz) => DropdownMenuItem(
-                                    value: tz,
-                                    child: Text(tz),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (v) {
-                              if (v != null) setState(() => _timezone = v);
+                          Builder(
+                            builder: (context) {
+                              final options =
+                                  AppStrings.timezoneOptionsIncluding(_timezone);
+                              final selectedTz = options.contains(_timezone)
+                                  ? _timezone
+                                  : TimezoneHelper.currentTimezoneId;
+                              return DropdownButtonFormField<String>(
+                                key: ValueKey('med_tz_$selectedTz'),
+                                initialValue: options.contains(selectedTz)
+                                    ? selectedTz
+                                    : options.first,
+                                decoration: const InputDecoration(
+                                  labelText: 'Schedule time zone',
+                                ),
+                                items: options
+                                    .map(
+                                      (tz) => DropdownMenuItem(
+                                        value: tz,
+                                        child: Text(tz),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (v) {
+                                  if (v != null) setState(() => _timezone = v);
+                                },
+                              );
                             },
                           ),
                           const SizedBox(height: DosePalSpacing.sm),

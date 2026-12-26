@@ -157,8 +157,9 @@ class ScheduleEngine {
     final targetDayOfMonth =
         (config.dayOfMonth ?? startCourseLocal.day).clamp(1, 31);
 
-    var dayCursor = DateTime(startLocal.year, startLocal.month, startLocal.day);
-    final lastDay = DateTime(endLocal.year, endLocal.month, endLocal.day);
+    // Pure UTC calendar cursors prevent host-device DST shifts during iteration.
+    var dayCursor = DateTime.utc(startLocal.year, startLocal.month, startLocal.day);
+    final lastDay = DateTime.utc(endLocal.year, endLocal.month, endLocal.day);
 
     while (!dayCursor.isAfter(lastDay) && results.length < maxResults) {
       final weekdayMatches = switch (config.scheduleType) {
@@ -185,7 +186,7 @@ class ScheduleEngine {
         }
       }
 
-      dayCursor = DateTime(dayCursor.year, dayCursor.month, dayCursor.day + 1);
+      dayCursor = DateTime.utc(dayCursor.year, dayCursor.month, dayCursor.day + 1);
     }
 
     results.sort((a, b) => a.scheduledUtc.compareTo(b.scheduledUtc));

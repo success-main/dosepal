@@ -1,3 +1,4 @@
+import 'package:dosepal/core/time/timezone_helper.dart';
 import 'package:dosepal/features/scheduling/domain/schedule_engine.dart';
 import 'package:dosepal/features/scheduling/domain/schedule_models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -123,5 +124,105 @@ void main() {
     expect(occs[0].scheduledUtc, DateTime.utc(2026, 3, 7, 13, 0));
     expect(occs[1].scheduledUtc, DateTime.utc(2026, 3, 8, 12, 0));
     expect(occs[2].scheduledUtc, DateTime.utc(2026, 3, 9, 12, 0));
+  });
+
+  test('preserves wall-clock time across DST fall-back transition', () {
+    final cfg = MedicationScheduleConfig(
+      scheduleId: 'sdst_fall',
+      medicationId: 'mdst_fall',
+      medicationName: 'Morning Pill',
+      dosageSummary: '10 mg',
+      scheduleType: ScheduleType.onceDaily,
+      times: const [ClockTime(hour: 8, minute: 0)],
+      timezoneId: 'America/New_York',
+      startDateUtc: DateTime.utc(2026, 10, 31),
+    );
+    // 2026-11-01 is DST fall-back in America/New_York (EDT -4 -> EST -5)
+    final occs = ScheduleEngine.expandOccurrences(
+      cfg,
+      rangeStartUtc: DateTime.utc(2026, 10, 31, 0),
+      rangeEndUtc: DateTime.utc(2026, 11, 3, 0),
+    );
+    expect(occs.length, 3);
+    expect(occs[0].scheduledUtc, DateTime.utc(2026, 10, 31, 12, 0));
+    expect(occs[1].scheduledUtc, DateTime.utc(2026, 11, 1, 13, 0));
+    expect(occs[2].scheduledUtc, DateTime.utc(2026, 11, 2, 13, 0));
+  });
+
+  test('everyHours keeps exact elapsed hours across DST transition', () {
+    final startUtc = TimezoneHelper.normalizeStartOfDayUtc(
+      DateTime(2026, 3, 8),
+      'America/New_York',
+    );
+    final cfg = MedicationScheduleConfig(
+      scheduleId: 'severy',
+      medicationId: 'mevery',
+      medicationName: 'Antibiotic',
+      dosageSummary: '250 mg',
+      scheduleType: ScheduleType.everyHours,
+      intervalHours: 8,
+      times: const [ClockTime(hour: 0, minute: 0)],
+      timezoneId: 'America/New_York',
+      startDateUtc: startUtc,
+    );
+    final occs = ScheduleEngine.expandOccurrences(
+      cfg,
+      rangeStartUtc: startUtc,
+      rangeEndUtc: startUtc.add(const Duration(hours: 24)),
+    );
+    expect(occs.length, 3);
+    expect(
+      occs[1].scheduledUtc.difference(occs[0].scheduledUtc),
+      const Duration(hours: 8),
+    );
+    expect(
+      occs[2].scheduledUtc.difference(occs[1].scheduledUtc),
+      const Duration(hours: 8),
+    );
+  });
+
+  test('normalizes start/end days and one-time reminders in selected timezone', () {
+    final startDayUtc = TimezoneHelper.normalizeStartOfDayUtc(
+      DateTime(2026, 12, 26),
+      'America/New_York',
+    );
+    final endDayUtc = TimezoneHelper.normalizeEndOfDayUtc(
+      DateTime(2026, 12, 26),
+      'America/New_York',
+    );
+    final eveningCfg = MedicationScheduleConfig(
+      scheduleId: 's_end_day',
+      medicationId: 'm_end_day',
+      medicationName: 'Evening Med',
+      dosageSummary: '5 mg',
+      scheduleType: ScheduleType.onceDaily,
+      times: const [ClockTime(hour: 20, minute: 30)],
+      timezoneId: 'America/New_York',
+      startDateUtc: startDayUtc,
+      endDateUtc: endDayUtc,
+      isOngoing: false,
+    );
+    final occs = ScheduleEngine.expandOccurrences(
+      eveningCfg,
+      rangeStartUtc: startDayUtc,
+      rangeEndUtc: endDayUtc.add(const Duration(seconds: 1)),
+    );
+    expect(occs.length, 1);
+    expect(occs.first.scheduledUtc, DateTime.utc(2026, 12, 27, 1, 30));
+
+    final oneTimeUtc = TimezoneHelper.wallClockToUtc(
+      DateTime(2026, 12, 26),
+      const ClockTime(hour: 9, minute: 15),
+      'Africa/Lagos',
+    );
+    expect(oneTimeUtc, DateTime.utc(2026, 12, 26, 8, 15));
+    expect(
+      TimezoneHelper.utcToWallClockDate(oneTimeUtc, 'Africa/Lagos'),
+      DateTime(2026, 12, 26),
+    );
+    expect(
+      TimezoneHelper.isValidTimezone(TimezoneHelper.detectDeviceTimezone()),
+      isTrue,
+    );
   });
 }

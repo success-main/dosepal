@@ -7,6 +7,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_ui_kit.dart';
 import '../../auth/domain/validators.dart';
 
@@ -50,9 +51,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _providerCtrl.text = profile.healthcareProvider ?? '';
     _pharmacyCtrl.text = profile.pharmacyDetails ?? '';
     _language = profile.preferredLanguage;
-    _timezone = AppStrings.commonTimezones.contains(profile.timezone)
+    _timezone = TimezoneHelper.isValidTimezone(profile.timezone)
         ? profile.timezone
-        : 'UTC';
+        : TimezoneHelper.currentTimezoneId;
     if (profile.ageRange != null &&
         AppStrings.ageRanges.contains(profile.ageRange)) {
       _ageRange = profile.ageRange!;
@@ -194,23 +195,38 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                                   },
                                 ),
                                 const SizedBox(height: DosePalSpacing.md),
-                                DropdownButtonFormField<String>(
-                                  initialValue: _timezone,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Time zone',
-                                  ),
-                                  items: AppStrings.commonTimezones
-                                      .map(
-                                        (tz) => DropdownMenuItem(
-                                          value: tz,
-                                          child: Text(tz),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (v) {
-                                    if (v != null) {
-                                      setState(() => _timezone = v);
-                                    }
+                                Builder(
+                                  builder: (context) {
+                                    final options =
+                                        AppStrings.timezoneOptionsIncluding(
+                                      _timezone,
+                                    );
+                                    final selectedTz =
+                                        options.contains(_timezone)
+                                            ? _timezone
+                                            : TimezoneHelper.currentTimezoneId;
+                                    return DropdownButtonFormField<String>(
+                                      key: ValueKey('edit_tz_$selectedTz'),
+                                      initialValue: options.contains(selectedTz)
+                                          ? selectedTz
+                                          : options.first,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Time zone',
+                                      ),
+                                      items: options
+                                          .map(
+                                            (tz) => DropdownMenuItem(
+                                              value: tz,
+                                              child: Text(tz),
+                                            ),
+                                          )
+                                          .toList(),
+                                      onChanged: (v) {
+                                        if (v != null) {
+                                          setState(() => _timezone = v);
+                                        }
+                                      },
+                                    );
                                   },
                                 ),
                                 const SizedBox(height: DosePalSpacing.md),

@@ -1,19 +1,41 @@
 import 'dart:async';
+import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 
 import '../config/env_config.dart';
 import '../security/app_logger.dart';
+import 'reminder_notification_service.dart';
 
 /// Top-level FCM background handler invoked when a push arrives while DosePal
 /// is backgrounded or terminated (Android/iOS).
 @pragma('vm:entry-point')
 Future<void> dosePalFcmBackgroundHandler(RemoteMessage message) async {
-  // System notification rendering is handled natively by Android/iOS using the
-  // high-importance `dosepal_voice_reminders_v2` channel configured in Manifest.
-  // Keep this handler minimal and PII-free.
+  // When a notification payload is present, Android/iOS render it natively
+  // on `dosepal_voice_reminders_v2`. For data-only high-priority pushes,
+  // raise an insistent full-screen VoiceCall™ local alert immediately.
+  if (kIsWeb || message.notification != null) return;
+  final reminderId = message.data['reminderId']?.toString() ?? '';
+  if (reminderId.isEmpty) return;
+
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  final svc = ReminderNotificationService();
+  await svc.initialize();
+  final attempt =
+      int.tryParse(message.data['attemptNumber']?.toString() ?? '2') ?? 2;
+  await svc.showInstantVoiceCallNotification(
+    reminderId: reminderId,
+    medicationId: message.data['medicationId']?.toString() ?? '',
+    title: message.data['title']?.toString() ??
+        'DosePal Follow-Up Call ($attempt of 2)',
+    body: message.data['body']?.toString() ??
+        'Tap Answer to hear your scheduled medication reminder.',
+    attemptNumber: attempt,
+  );
 }
 
 /// Manages Firebase Cloud Messaging (FCM) token registration for background

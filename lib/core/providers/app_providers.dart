@@ -105,20 +105,53 @@ final pendingReminderRouteProvider =
   PendingReminderRouteController.new,
 );
 
+Future<void>? _rescheduleInFlight;
+bool _rescheduleQueued = false;
+
 /// Refreshes the native OS 72-hour rolling window of scheduled VoiceCall™
 /// alarms so closed apps keep ringing every day without needing to be reopened.
+/// Serializes overlapping triggers while ensuring the latest edit always runs.
 Future<void> rescheduleAllUpcomingReminders(WidgetRef ref) async {
+  if (_rescheduleInFlight != null) {
+    _rescheduleQueued = true;
+    await _rescheduleInFlight;
+    return;
+  }
+  Future<void> run() async {
+    do {
+      _rescheduleQueued = false;
+      await _performRescheduleAllUpcomingReminders(ref);
+    } while (_rescheduleQueued);
+  }
+
+  final future = run();
+  _rescheduleInFlight = future;
+  try {
+    await future;
+  } finally {
+    if (identical(_rescheduleInFlight, future)) {
+      _rescheduleInFlight = null;
+    }
+  }
+}
+
+Future<void> _performRescheduleAllUpcomingReminders(WidgetRef ref) async {
+  if (!ref.context.mounted) return;
   final user = ref.read(sessionProvider).user;
   if (user == null || kIsWeb) return;
   final clinicalDao = ref.read(clinicalDaoProvider);
   final configs = await clinicalDao.getScheduleConfigs(user.uid);
+  if (!ref.context.mounted) return;
   final pendingRetries = await clinicalDao.getPendingRetryReminders(user.uid);
+  if (!ref.context.mounted) return;
   final settings = await ref.read(dosePalDaoProvider).getSettings(user.uid);
+  if (!ref.context.mounted) return;
+  final globalVoiceCallsOn = settings?.voiceCallEnabled ?? true;
   await ref.read(reminderNotificationServiceProvider).rescheduleUpcomingWindow(
-        configs: configs,
+        configs: globalVoiceCallsOn ? configs : const [],
         privacyMode: settings?.privacyMode ?? true,
         allowRetry: settings?.retryNotificationEnabled ?? true,
-        pendingRetries: pendingRetries,
+        pendingRetries: globalVoiceCallsOn ? pendingRetries : const [],
       );
 }
 

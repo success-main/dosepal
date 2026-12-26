@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/audio/voice_audio_service.dart';
@@ -14,6 +13,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/dosepal_colors.dart';
 import '../../../core/theme/dosepal_spacing.dart';
+import '../../../core/time/timezone_helper.dart';
 import '../../../core/widgets/dosepal_logo.dart';
 import '../../voice_call/domain/reminder_state_machine.dart';
 import '../../voice_call/domain/voice_script_builder.dart';
@@ -67,6 +67,8 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
 
   _CallViewPhase _phase = _CallViewPhase.loading;
   int _ringSecondsLeft = EnvConfig.voiceCallRingTimeoutSeconds;
+  DateTime? _ringDeadlineUtc;
+  DateTime? _answeredAtUtc;
   int _elapsedSeconds = 0;
   bool _ringMuted = false;
   bool _revealPrivateDetails = false;
@@ -213,7 +215,7 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
       }
     }
     Medication? med;
-    var tzId = 'UTC';
+    var tzId = TimezoneHelper.currentTimezoneId;
     if (widget.fallbackMedicationId != null &&
         widget.fallbackMedicationId!.isNotEmpty) {
       med = await dao.getMedication(uid, widget.fallbackMedicationId!);
@@ -253,6 +255,9 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     setState(() {
       _phase = _CallViewPhase.ringing;
       _ringSecondsLeft = EnvConfig.voiceCallRingTimeoutSeconds;
+      _ringDeadlineUtc = DateTime.now()
+          .toUtc()
+          .add(Duration(seconds: EnvConfig.voiceCallRingTimeoutSeconds));
     });
 
     unawaited(_audioService.startRinging(volume: _ringMuted ? 0.0 : _volume));
@@ -266,16 +271,27 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
       });
     }
 
-    _ringCountdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+    _ringCountdownTimer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
       if (!mounted || _phase != _CallViewPhase.ringing) {
         timer.cancel();
         return;
       }
-      if (_ringSecondsLeft <= 1) {
+      final deadline = _ringDeadlineUtc;
+      final remainingMs = deadline == null
+          ? (_ringSecondsLeft - 1) * 1000
+          : deadline.difference(DateTime.now().toUtc()).inMilliseconds;
+      if (remainingMs <= 0) {
         timer.cancel();
+        setState(() => _ringSecondsLeft = 0);
         unawaited(_handleRingTimeout());
       } else {
-        setState(() => _ringSecondsLeft--);
+        final secs = (remainingMs / 1000).ceil().clamp(
+              1,
+              EnvConfig.voiceCallRingTimeoutSeconds,
+            );
+        if (secs != _ringSecondsLeft) {
+          setState(() => _ringSecondsLeft = secs);
+        }
       }
     });
   }
@@ -359,9 +375,16 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     final refreshed =
         await ref.read(clinicalDaoProvider).getVoiceReminder(reminder.id);
     _durationTimer?.cancel();
+    _answeredAtUtc = DateTime.now().toUtc();
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _phase == _CallViewPhase.answered) {
-        setState(() => _elapsedSeconds++);
+        final started = _answeredAtUtc;
+        final elapsed = started == null
+            ? _elapsedSeconds + 1
+            : DateTime.now().toUtc().difference(started).inSeconds.clamp(0, 86400);
+        if (elapsed != _elapsedSeconds) {
+          setState(() => _elapsedSeconds = elapsed);
+        }
       }
     });
 
@@ -895,7 +918,7 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
                 if (rem != null) ...[
                   const SizedBox(height: 4),
                   Text(
-                    'Scheduled ${DateFormat.jm().format(rem.scheduledUtc.toLocal())}',
+                    'Scheduled ${TimezoneHelper.formatTimeInTimezone(rem.scheduledUtc, rem.timezoneId)}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: DosePalColors.cyan,
                     ),
