@@ -73,6 +73,26 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     }
   }
 
+  Future<void> _signUpWithGoogle() async {
+    final repo = ref.read(authRepositoryProvider);
+    if (repo == null) {
+      context.push(AppRoutes.firebaseSetup);
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _errorMessage = null;
+    });
+    try {
+      final user = await repo.signInWithGoogle();
+      ref.read(sessionProvider.notifier).setCloudUser(user);
+    } on AuthFailure catch (e) {
+      setState(() => _errorMessage = e.message);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final bootstrap = ref.watch(firebaseBootstrapStateProvider);
@@ -223,6 +243,26 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                     : 'View Firebase Setup',
                               ),
                       ),
+                      if (bootstrap.isReady &&
+                          ref.watch(platformCapabilitiesProvider).supportsGoogleSignIn) ...[
+                        const SizedBox(height: DosePalSpacing.md),
+                        Row(
+                          children: [
+                            const Expanded(child: Divider()),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              child: Text('or', style: theme.textTheme.bodySmall),
+                            ),
+                            const Expanded(child: Divider()),
+                          ],
+                        ),
+                        const SizedBox(height: DosePalSpacing.md),
+                        OutlinedButton.icon(
+                          onPressed: _submitting ? null : _signUpWithGoogle,
+                          icon: const Icon(Icons.g_mobiledata_rounded, size: 24),
+                          label: const Text('Sign up with Google'),
+                        ),
+                      ],
                     ],
                   ),
                 ),

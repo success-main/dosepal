@@ -147,9 +147,28 @@ class FirebaseAuthRepository implements AuthRepository {
       );
     }
     try {
+      final provider = GoogleAuthProvider()
+        ..addScope('email')
+        ..addScope('profile')
+        ..setCustomParameters({'prompt': 'select_account'});
+
       if (kIsWeb) {
-        final provider = GoogleAuthProvider();
         final cred = await _auth.signInWithPopup(provider);
+        final user = _mapUser(cred.user);
+        if (user == null) {
+          throw const AuthFailure('null-user', 'Google Sign-In failed.');
+        }
+        return user;
+      }
+
+      // On Android, authenticate via Firebase's hosted Web OAuth handler
+      // (`dosepal-d7821.firebaseapp.com/__/auth/handler`) so Google sign-up &
+      // sign-in work immediately without requiring native SHA-1/Play Services
+      // OAuth registration, while keeping the default Firebase Android app
+      // strictly for FCM push notifications, Analytics, and shared Firestore
+      // `request.auth` sessions.
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final cred = await _auth.signInWithProvider(provider);
         final user = _mapUser(cred.user);
         if (user == null) {
           throw const AuthFailure('null-user', 'Google Sign-In failed.');
@@ -160,11 +179,25 @@ class FirebaseAuthRepository implements AuthRepository {
       await _ensureGoogleInitialized();
       final googleAccount = await GoogleSignIn.instance.authenticate();
       final idToken = googleAccount.authentication.idToken;
-      final authClient = await googleAccount.authorizationClient
-          .authorizationForScopes(const ['email', 'profile']);
+      if (idToken == null || idToken.isEmpty) {
+        throw const AuthFailure(
+          'missing-id-token',
+          'Google did not return an ID token. Confirm the Web OAuth client ID and SHA-1 fingerprint are configured in Firebase Console.',
+        );
+      }
+
+      String? accessToken;
+      try {
+        final authClient = await googleAccount.authorizationClient
+            .authorizationForScopes(const ['email', 'profile']);
+        accessToken = authClient?.accessToken;
+      } catch (_) {
+        accessToken = null;
+      }
+
       final credential = GoogleAuthProvider.credential(
         idToken: idToken,
-        accessToken: authClient?.accessToken,
+        accessToken: accessToken,
       );
       final cred = await _auth.signInWithCredential(credential);
       final user = _mapUser(cred.user);
@@ -174,11 +207,37 @@ class FirebaseAuthRepository implements AuthRepository {
       return user;
     } on FirebaseAuthException catch (e) {
       throw _translate(e);
+    } on GoogleSignInException catch (e) {
+      switch (e.code) {
+        case GoogleSignInExceptionCode.canceled:
+          throw const AuthFailure(
+            'google-canceled',
+            'Google Sign-In was cancelled.',
+          );
+        case GoogleSignInExceptionCode.interrupted:
+          throw AuthFailure(
+            'google-interrupted',
+            e.description ?? 'Google Sign-In was interrupted. Please retry.',
+          );
+        case GoogleSignInExceptionCode.clientConfigurationError:
+          throw AuthFailure(
+            'google-client-config',
+            'Google Sign-In config error (${e.description ?? "missing OAuth client in Firebase Console"}).',
+          );
+        case GoogleSignInExceptionCode.providerConfigurationError:
+        case GoogleSignInExceptionCode.uiUnavailable:
+        case GoogleSignInExceptionCode.userMismatch:
+        case GoogleSignInExceptionCode.unknownError:
+          throw AuthFailure(
+            'google-${e.code.name}',
+            'Google Sign-In failed (${e.code.name}): ${e.description ?? "Confirm Google provider is enabled in Firebase Console."}',
+          );
+      }
     } catch (e) {
       if (e is AuthFailure) rethrow;
       throw AuthFailure(
         'google-sign-in-failed',
-        'Google Sign-In could not be completed. Confirm OAuth client IDs are configured in Firebase.',
+        'Google Sign-In could not be completed (${e.runtimeType}). Confirm Google Sign-In and Authorized Domains are enabled in Firebase Console.',
       );
     }
   }
@@ -343,6 +402,38 @@ class FirebaseAuthRepository implements AuthRepository {
         return AuthFailure(
           e.code,
           'No internet connection detected. Check your network and retry.',
+        );
+      case 'operation-not-allowed':
+        return AuthFailure(
+          e.code,
+          'This sign-in provider is disabled. Enable Google Sign-In in Firebase Console -> Authentication -> Sign-in method.',
+        );
+      case 'unauthorized-domain':
+        return AuthFailure(
+          e.code,
+          'This web domain is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.',
+        );
+      case 'popup-blocked':
+        return AuthFailure(
+          e.code,
+          'Sign-in popup was blocked by your browser. Allow popups and try again.',
+        );
+      case 'popup-closed-by-user':
+      case 'cancelled-popup-request':
+      case 'web-context-canceled':
+        return AuthFailure(
+          e.code,
+          'Google Sign-In window was closed before finishing.',
+        );
+      case 'web-context-already-presented':
+        return AuthFailure(
+          e.code,
+          'A sign-in window is already open. Please finish or close it first.',
+        );
+      case 'account-exists-with-different-credential':
+        return AuthFailure(
+          e.code,
+          'An account already exists with this email using a different sign-in method.',
         );
       default:
         return AuthFailure(
