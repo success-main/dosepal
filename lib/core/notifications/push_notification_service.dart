@@ -33,6 +33,7 @@ class PushNotificationService {
   bool _initialized = false;
 
   void Function(String route)? onOpenRoute;
+  void Function(RemoteMessage message, String route)? onForegroundReminder;
 
   bool get _isSupportedPlatform =>
       kIsWeb ||
@@ -57,6 +58,7 @@ class PushNotificationService {
         _msgSub = FirebaseMessaging.onMessage.listen((message) {
           final route = _extractRoute(message);
           if (route != null) {
+            onForegroundReminder?.call(message, route);
             onOpenRoute?.call(route);
           }
         });

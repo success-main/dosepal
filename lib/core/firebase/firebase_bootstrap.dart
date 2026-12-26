@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -53,8 +55,8 @@ class FirebaseBootstrap {
       return FirebaseBootstrapState(
         phase: FirebaseBootstrapPhase.notConfigured,
         message:
-            'Firebase Web is configured for dosepal-d7821, but $platformLabel '
-            'has not been registered yet. Run '
+            'Firebase Web and Android are configured for dosepal-d7821, but $platformLabel '
+            'has not been registered yet. Supply GoogleService-Info.plist or run '
             '`flutterfire configure --platforms=android,ios,web` to add '
             'native $platformLabel Firebase options.',
       );
@@ -65,8 +67,9 @@ class FirebaseBootstrap {
           ? await Firebase.initializeApp(options: options)
           : Firebase.app();
 
-      await _activateAppCheck();
-      await _initializeAnalytics();
+      // Never block offline cold launch waiting on App Check or Analytics.
+      unawaited(_activateAppCheck());
+      unawaited(_initializeAnalytics());
       _configureCrashlytics();
 
       AppLogger.info(

@@ -4,6 +4,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../../../core/config/platform_capabilities.dart';
+import '../../../firebase_options.dart';
 import '../domain/auth_models.dart';
 import '../domain/auth_repository.dart';
 
@@ -24,7 +25,11 @@ class FirebaseAuthRepository implements AuthRepository {
 
   Future<void> _ensureGoogleInitialized() async {
     if (_googleInitialized) return;
-    await GoogleSignIn.instance.initialize();
+    await GoogleSignIn.instance.initialize(
+      serverClientId: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? DefaultFirebaseOptions.googleServerClientId
+          : null,
+    );
     _googleInitialized = true;
   }
 

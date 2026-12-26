@@ -110,12 +110,15 @@ final pendingReminderRouteProvider =
 Future<void> rescheduleAllUpcomingReminders(WidgetRef ref) async {
   final user = ref.read(sessionProvider).user;
   if (user == null || kIsWeb) return;
-  final configs = await ref.read(clinicalDaoProvider).getScheduleConfigs(user.uid);
+  final clinicalDao = ref.read(clinicalDaoProvider);
+  final configs = await clinicalDao.getScheduleConfigs(user.uid);
+  final pendingRetries = await clinicalDao.getPendingRetryReminders(user.uid);
   final settings = await ref.read(dosePalDaoProvider).getSettings(user.uid);
   await ref.read(reminderNotificationServiceProvider).rescheduleUpcomingWindow(
         configs: configs,
         privacyMode: settings?.privacyMode ?? true,
         allowRetry: settings?.retryNotificationEnabled ?? true,
+        pendingRetries: pendingRetries,
       );
 }
 

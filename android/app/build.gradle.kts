@@ -7,6 +7,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Apply Google Services automatically whenever google-services.json is present
+// (locally or decoded from GOOGLE_SERVICES_JSON_BASE64 in GitHub Actions).
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Optional release signing config supplied via android/key.properties
 // (e.g. decoded from GitHub Secrets inside CI). Never commit keystores.
 val keystorePropertiesFile = rootProject.file("key.properties")

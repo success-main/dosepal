@@ -203,6 +203,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, state) => VoiceCallScreen(
           reminderId: state.pathParameters['reminderId']!,
           initialAction: state.uri.queryParameters['action'],
+          fallbackMedicationId: state.uri.queryParameters['medId'],
         ),
       ),
       GoRoute(

@@ -27,6 +27,7 @@ class DosePalApp extends ConsumerStatefulWidget {
 class _DosePalAppState extends ConsumerState<DosePalApp>
     with WidgetsBindingObserver {
   bool _notificationsBootstrapped = false;
+  bool _isResumed = true;
   String? _fcmRegisteredUid;
 
   @override
@@ -44,6 +45,7 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
       unawaited(_handleNotificationPayload(payload, actionId));
     };
     await svc.initialize();
+    await rescheduleAllUpcomingReminders(ref);
   }
 
   Future<void> _handleNotificationPayload(
@@ -111,9 +113,14 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
       }
     }
 
-    final query = actionId == ReminderNotificationActions.actionAnswer
-        ? '?action=answer'
-        : '';
+    final params = <String, String>{
+      if (actionId == ReminderNotificationActions.actionAnswer)
+        'action': 'answer',
+      if (medId != null && medId.isNotEmpty) 'medId': medId,
+    };
+    final query = params.isEmpty
+        ? ''
+        : '?${params.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
     ref
         .read(pendingReminderRouteProvider.notifier)
         .setPending('${AppRoutes.voiceCall}/$reminderId$query');
@@ -138,6 +145,7 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isResumed = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.paused) {
       ref.read(appLockStateProvider.notifier).lockIfEnabled();
     } else if (state == AppLifecycleState.resumed) {
@@ -157,6 +165,9 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
       return;
     }
     if (profile == null || !profile.onboardingCompleted) return;
+    final router = ref.read(routerProvider);
+    final currentLoc = router.routerDelegate.currentConfiguration.uri.path;
+    if (currentLoc == AppRoutes.loading) return;
 
     ref.read(pendingReminderRouteProvider.notifier).clear();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -172,6 +183,28 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
     final push = ref.read(pushNotificationServiceProvider);
     push.onOpenRoute = (route) {
       ref.read(pendingReminderRouteProvider.notifier).setPending(route);
+    };
+    push.onForegroundReminder = (message, _) {
+      // Avoid double-ringing when the full-screen VoiceCall UI is opening
+      // immediately in the resumed foreground app.
+      if (_isResumed && !kIsWeb) return;
+      final remId = message.data['reminderId']?.toString() ??
+          'fcm_${DateTime.now().millisecondsSinceEpoch}';
+      final medId = message.data['medicationId']?.toString() ?? '';
+      final attempt =
+          int.tryParse(message.data['attemptNumber']?.toString() ?? '2') ?? 2;
+      unawaited(
+        ref
+            .read(reminderNotificationServiceProvider)
+            .showInstantVoiceCallNotification(
+              reminderId: remId,
+              medicationId: medId,
+              title: message.notification?.title ?? 'DosePal Follow-Up Call',
+              body: message.notification?.body ??
+                  'Tap Answer to hear your scheduled reminder.',
+              attemptNumber: attempt,
+            ),
+      );
     };
     final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
     await push.initializeForUser(uid: uid, deviceId: devId);
@@ -202,6 +235,7 @@ class _DosePalAppState extends ConsumerState<DosePalApp>
 
     // Deliver any cold-launch or background-tap VoiceCall™ route once ready.
     ref.listen(pendingReminderRouteProvider, (_, _) => _maybeOpenPendingReminder());
+    ref.listen(sessionProvider, (_, _) => _maybeOpenPendingReminder());
     ref.listen(appLockStateProvider, (_, _) => _maybeOpenPendingReminder());
     ref.listen(activeProfileProvider, (_, _) => _maybeOpenPendingReminder());
 

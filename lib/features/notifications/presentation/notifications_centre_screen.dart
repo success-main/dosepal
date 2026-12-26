@@ -26,6 +26,54 @@ class _NotificationsCentreScreenState
     setState(() => _permissionNote = report.note);
   }
 
+  Future<void> _sendInstantReminderAlert() async {
+    final user = ref.read(sessionProvider).user;
+    if (user == null) return;
+    final caps = ref.read(platformCapabilitiesProvider);
+    final meds = ref.read(medicationsProvider).asData?.value ?? const [];
+    final activeMed = meds.where((m) => m.status == 'active').toList();
+    final settings = ref.read(activeSettingsProvider).asData?.value;
+    final privacy = settings?.privacyMode ?? true;
+
+    if (activeMed.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Add an active medication first to send a live reminder alert.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    final med = activeMed.first;
+    final notifSvc = ref.read(reminderNotificationServiceProvider);
+    await notifSvc.requestPermissions();
+    final reminder = await ref.read(clinicalDaoProvider).createOrLoadVoiceReminder(
+          uid: user.uid,
+          medication: med,
+          scheduleId: 'instant_${med.id}',
+          scheduledUtc: DateTime.now().toUtc(),
+          timezoneId: 'UTC',
+          retryAllowed: settings?.retryNotificationEnabled ?? true,
+        );
+
+    final shown = await notifSvc.showInstantVoiceCallNotification(
+      reminderId: reminder.id,
+      medicationId: med.id,
+      title: privacy ? 'DosePal VoiceCall™ Reminder' : 'Incoming: ${med.name}',
+      body: privacy
+          ? 'Tap Answer to hear your scheduled medication instructions.'
+          : '${med.dosage} ${med.dosageUnit} · Tap Answer to open DosePal VoiceCall™',
+    );
+    if (!mounted) return;
+    setState(() {
+      _permissionNote = shown
+          ? 'Instant VoiceCall™ notification dispatched on dosepal_voice_reminders_v2.'
+          : 'OS local notifications are unavailable on ${caps.platformDisplayName}.';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(sessionProvider).user;
@@ -72,10 +120,22 @@ class _NotificationsCentreScreenState
                           style: theme.textTheme.bodySmall,
                         ),
                         const SizedBox(height: DosePalSpacing.sm),
-                        FilledButton.tonalIcon(
-                          onPressed: _requestPermissions,
-                          icon: const Icon(Icons.notifications_active_outlined),
-                          label: const Text('Check / Request Permissions'),
+                        Wrap(
+                          spacing: DosePalSpacing.sm,
+                          runSpacing: DosePalSpacing.xs,
+                          children: [
+                            FilledButton.tonalIcon(
+                              onPressed: _requestPermissions,
+                              icon: const Icon(Icons.notifications_active_outlined),
+                              label: const Text('Check / Request Permissions'),
+                            ),
+                            if (!caps.isWeb && caps.supportsLocalOfflineNotifications)
+                              OutlinedButton.icon(
+                                onPressed: _sendInstantReminderAlert,
+                                icon: const Icon(Icons.ring_volume_outlined),
+                                label: const Text('Send Reminder Alert Now'),
+                              ),
+                          ],
                         ),
                       ],
                     ),

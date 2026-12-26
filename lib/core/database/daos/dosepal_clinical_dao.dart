@@ -587,6 +587,21 @@ class DosePalClinicalDao {
         .watch();
   }
 
+  /// Returns active `retry_pending` reminders scheduled in the future so
+  /// rolling window reschedules never cancel an active Attempt 2 retry.
+  Future<List<VoiceReminder>> getPendingRetryReminders(String uid) {
+    final now = DateTime.now().toUtc();
+    return (_db.select(_db.voiceReminders)
+          ..where(
+            (t) =>
+                t.uid.equals(uid) &
+                t.state.equals(ReminderStatus.retryPending.storageKey) &
+                t.retryUsed.equals(false) &
+                t.retryScheduledUtc.isBiggerThanValue(now),
+          ))
+        .get();
+  }
+
   Future<ReminderTransitionResult> applyVoiceReminderEvent({
     required String uid,
     required String reminderId,

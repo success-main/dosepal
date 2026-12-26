@@ -40,10 +40,12 @@ class VoiceCallScreen extends ConsumerStatefulWidget {
     super.key,
     required this.reminderId,
     this.initialAction,
+    this.fallbackMedicationId,
   });
 
   final String reminderId;
   final String? initialAction;
+  final String? fallbackMedicationId;
 
   @override
   ConsumerState<VoiceCallScreen> createState() => _VoiceCallScreenState();
@@ -141,14 +143,23 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     }
 
     final dao = ref.read(clinicalDaoProvider);
-    final reminder = await dao.getVoiceReminder(widget.reminderId);
+    final settings = ref.read(activeSettingsProvider).asData?.value;
+    var reminder = await dao.getVoiceReminder(widget.reminderId);
     if (reminder == null) {
-      if (mounted) setState(() => _phase = _CallViewPhase.missing);
-      return;
+      // Cold-launched from a pre-scheduled OS alarm whose SQLite VoiceReminder
+      // row wasn't materialized yet — reconstruct it seamlessly offline.
+      reminder = await _materializeReminderIfMissing(
+        uid: user.uid,
+        reminderId: widget.reminderId,
+        retryAllowed: settings?.retryNotificationEnabled ?? true,
+      );
+      if (reminder == null) {
+        if (mounted) setState(() => _phase = _CallViewPhase.missing);
+        return;
+      }
     }
 
     final med = await dao.getMedication(user.uid, reminder.medicationId);
-    final settings = ref.read(activeSettingsProvider).asData?.value;
     final devId = await ref.read(deviceIdentityServiceProvider).getDeviceId();
     _volume = (settings?.voiceVolume ?? 1.0).clamp(0.2, 1.0);
 
@@ -164,7 +175,7 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
       enqueueSync: user.isCloudAuthenticated,
     );
 
-    final refreshed = await dao.getVoiceReminder(widget.reminderId);
+    final refreshed = await dao.getVoiceReminder(reminder.id);
     if (!mounted) return;
     setState(() {
       _reminder = refreshed ?? reminder;
@@ -183,8 +194,62 @@ class _VoiceCallScreenState extends ConsumerState<VoiceCallScreen>
     _beginRinging(vibrationEnabled: settings?.vibrationEnabled ?? true);
   }
 
+  Future<VoiceReminder?> _materializeReminderIfMissing({
+    required String uid,
+    required String reminderId,
+    required bool retryAllowed,
+  }) async {
+    final dao = ref.read(clinicalDaoProvider);
+    String? scheduleId;
+    DateTime? scheduledUtc;
+    if (reminderId.startsWith('vr_')) {
+      final idx = reminderId.lastIndexOf('_');
+      if (idx > 3) {
+        scheduleId = reminderId.substring(3, idx);
+        final millis = int.tryParse(reminderId.substring(idx + 1));
+        if (millis != null) {
+          scheduledUtc = DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+        }
+      }
+    }
+    Medication? med;
+    var tzId = 'UTC';
+    if (widget.fallbackMedicationId != null &&
+        widget.fallbackMedicationId!.isNotEmpty) {
+      med = await dao.getMedication(uid, widget.fallbackMedicationId!);
+    }
+    if (scheduleId != null) {
+      final configs = await dao.getScheduleConfigs(uid);
+      final match = configs.where((c) => c.scheduleId == scheduleId).toList();
+      if (match.isNotEmpty) {
+        tzId = match.first.timezoneId;
+        med ??= await dao.getMedication(uid, match.first.medicationId);
+      }
+    }
+    if (med == null) return null;
+    return dao.createOrLoadVoiceReminder(
+      uid: uid,
+      medication: med,
+      scheduleId: scheduleId ?? 'manual_${med.id}',
+      scheduledUtc: scheduledUtc ?? DateTime.now().toUtc(),
+      timezoneId: tzId,
+      retryAllowed: retryAllowed,
+    );
+  }
+
   void _beginRinging({required bool vibrationEnabled}) {
     _cancelAllTimers();
+    // Cancel any active OS notification chime so VoiceCallScreen owns audio
+    // without double-ringing.
+    final rem = _reminder;
+    if (rem != null) {
+      final notifSvc = ref.read(reminderNotificationServiceProvider);
+      if (rem.attemptNumber >= 2) {
+        unawaited(notifSvc.cancelAllForReminder(rem.id));
+      } else {
+        unawaited(notifSvc.cancelActiveForReminder(rem.id));
+      }
+    }
     setState(() {
       _phase = _CallViewPhase.ringing;
       _ringSecondsLeft = EnvConfig.voiceCallRingTimeoutSeconds;

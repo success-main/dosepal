@@ -32,8 +32,9 @@
 ## Firebase Configuration Status (`dosepal-d7821`)
 
 - **Web (`lib/firebase_options.dart`, `web/firebase-messaging-sw.js`, `admin/index.html`):** Configured for `dosepal-d7821` (including `databaseURL` and `measurementId` / Firebase Analytics).
+- **Android (`lib/firebase_options.dart`, `android/app/google-services.json`):** Configured for `dosepal-d7821` (`com.dosepal.dosepal`, app ID `1:709104818064:android:eb99862a1a74281ce90515`). `google-services.json` is gitignored — set `GOOGLE_SERVICES_JSON_BASE64` in GitHub Secrets for CI native resources.
 - **Admin Console Bootstrap:** Enable Email/Password in Firebase Auth, create your admin user, then manually create Firestore document `admins/{yourUid}` with fields `role: "admin"` and `active: true` (clients can never write `/admins/{uid}`). Upload `admin/index.html` to any HTTPS static host.
-- **Android & iOS:** Not yet registered in `dosepal-d7821`. Run:
+- **iOS:** Not yet registered in `dosepal-d7821`. Add the iOS app (`com.dosepal.dosepal`) in Firebase Console and drop `GoogleService-Info.plist` into `ios/Runner/`, or run:
   ```bash
   npm install -g firebase-tools
   dart pub global activate flutterfire_cli
